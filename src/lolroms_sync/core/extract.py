@@ -6,7 +6,7 @@ from urllib.parse import unquote, urljoin
 from selectolax.lexbor import LexborHTMLParser
 
 from .config import Config
-from .constants import STOP_TAGS
+from .constants import PARTIAL_SUFFIXES, STOP_TAGS
 from .sync import FileInfo, find_size, parse_date
 from .urls import UrlRules
 from .util import extension
@@ -20,6 +20,13 @@ class LinkExtractor:
         self.cfg = cfg
         self.rules = rules
         self.ignore_classes = cfg.ignore_classes
+        self.partial = 0            # unfinished uploads skipped (e.g. "Game.zip.!qB"), all pages
+
+    @staticmethod
+    def _file_row(a) -> bool:
+        """A lolroms file row shows the file's date/size next to the link; folder rows don't."""
+        row = a.parent
+        return row is not None and row.tag not in STOP_TAGS and row.css_first(".file-meta") is not None
 
     def _is_region(self, node) -> bool:
         if node.tag == "nav":
@@ -90,7 +97,10 @@ class LinkExtractor:
                 continue
             absu = urljoin(base, href)
             ext = rules.file_ext(absu)
-            if ext or "download" in a.attributes:
+            if not ext and unquote(href.split("?", 1)[0]).lower().endswith(PARTIAL_SUFFIXES):
+                self.partial += 1                    # still being uploaded: neither a file nor a folder
+                continue
+            if ext or "download" in a.attributes or self._file_row(a):
                 files[absu] = self._row_info(a, ext or "(none)", rows)
                 continue
             c = rules.canonical(absu)

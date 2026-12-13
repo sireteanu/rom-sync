@@ -149,6 +149,12 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
    resume; listing date or size differs from the manifest -> re-download (UPDATE); unchanged -> SKIP
    with **no request**. Files not in the manifest (put there by hand) are ADOPTED if their size fits
    the listing size (or the listing shows none), otherwise resumed/updated.
+5a2. **Big pages and unfinished uploads** (December 2026): listings may take 2 minutes
+   (`engine.LISTING_READ_TIMEOUT`; the site builds the whole page first, PS2 ~37 s / 2.6 MB) and
+   `Limiter.ok()` gets the time beyond `scanner.LISTING_BYTES_PER_SEC`, so a big page isn't "slow".
+   Links ending in `constants.PARTIAL_SUFFIXES` (`.zip.!qB`) are skipped by `LinkExtractor` (counted
+   in `.partial`, logged per scan); any other link in a row with `.file-meta` is a file, never a
+   folder. Mock mode `uploading`; test in test_paths.py.
 5b. **DownloadGate** (auto parallel downloads): ramps +1 while every slot is busy and files wait; on
    push-back (429/503, refused connection, HTML instead of file) sets ceiling = running-1; re-probes
    ceiling+1 every 2 min (`tuning["probe"]`); a level that worked before needs 2 push-backs within 10 s to be

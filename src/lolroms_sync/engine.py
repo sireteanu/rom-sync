@@ -28,6 +28,7 @@ from .scanner import Scanner
 from . import site_access
 
 log = logging.getLogger("dircrawl")
+LISTING_READ_TIMEOUT = 120.0
 BLOCKED_MSG = ("lolroms is refusing Rom Sync (its firewall blocked the request, even with the identity "
                "from the site's bulk_download.py). Nothing was changed; try again later, and check "
                "the Rom Sync page on GitHub for an update if it keeps happening.")
@@ -281,7 +282,10 @@ class Engine:
             n += self.scan_workers
         # identify as the site's own bulk downloader (site_access.py)
         return httpx.AsyncClient(http2=http2, follow_redirects=True, max_redirects=8,
-                                 timeout=httpx.Timeout(15.0, connect=10.0),
+                                 # lolroms builds a whole listing before sending a byte: the
+                                 # biggest folders (thousands of files, MBs of HTML) take ~40 s
+                                 timeout=httpx.Timeout(15.0 if downloads else LISTING_READ_TIMEOUT,
+                                                       connect=10.0),
                                  limits=httpx.Limits(max_connections=n, max_keepalive_connections=n),
                                  headers=site_access.headers(settings))
 

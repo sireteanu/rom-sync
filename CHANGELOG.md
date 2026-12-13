@@ -5,6 +5,18 @@ release. Newest first.
 
 ## [Unreleased]
 
+## [1.4.16] - 2026-12-13
+
+### Fixed
+- **Scanning the site no longer crawls to a halt.** lolroms is in the middle of uploading files
+  (the whole PlayStation 2 folder, for example) and lists each unfinished one with a name ending in
+  `.!qB`. Rom Sync took every one of those for a folder and tried to read thousands of them, which
+  slowed the site down until Rom Sync was reading one page at a time. Unfinished uploads are now
+  skipped - the log says how many - and are picked up once the site has finished them.
+- **Big folders no longer time out or slow the scan down.** lolroms takes up to a minute to send
+  its largest folder pages (PlayStation 2: 2.6 MB). Rom Sync now waits up to 2 minutes for a folder
+  page, and a big page that arrives slowly no longer counts as the site struggling.
+
 ## [1.4.15] - 2026-12-13
 
 ### Changed

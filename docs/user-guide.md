@@ -271,6 +271,14 @@ the old one. The log's first lines say which catalog it uses and warn if the dow
 already has files. Check that the container's `/config` mapping points at the folder with your
 old `catalog.db` (your ticks are stored there), then Compose Up again.
 
+**The log says "Skipped … files the site is still uploading".** lolroms shows files it is still
+receiving with names ending in `.!qB`. Rom Sync leaves them alone and downloads them at a later sync,
+once the site has finished them and they have their real name.
+
+**A scan of the whole site takes a while.** A few lolroms folders are huge (PlayStation 2 lists
+thousands of files), and the site takes up to a minute to send such a page. That's normal; Rom Sync
+waits for it.
+
 **The log says "lolroms is refusing Rom Sync".** lolroms only lets automated downloads through
 when they identify themselves like its own bulk downloader (`bulk_download.py` on the site), and
 Rom Sync does that. When the site refuses it anyway, Rom Sync first reads the site's current

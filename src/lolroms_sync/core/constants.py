@@ -44,6 +44,8 @@ SKIP_EXTENSIONS = frozenset({
 # class / id names whose contents are always ignored (lolroms' sort links and back link); the
 # scanner adds "path" (the breadcrumb). The <nav> header bar is skipped too.
 DEFAULT_IGNORE_CLASSES = frozenset({"sortbar", "back"})
+# names of files the site is still receiving (lolroms lists them: "Game (USA).zip.!qB")
+PARTIAL_SUFFIXES = (".!qb", ".!ut", ".part", ".crdownload", ".partial", ".aria2", ".tmp")
 STOP_TAGS = frozenset({"body", "html", "-document"})
 
 RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524})

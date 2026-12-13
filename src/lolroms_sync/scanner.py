@@ -28,6 +28,8 @@ from .catalog import Catalog
 from . import site_access
 
 log = logging.getLogger("dircrawl")
+# how fast lolroms produces a listing page; time beyond this counts towards "the site is slow"
+LISTING_BYTES_PER_SEC = 50_000
 
 
 def dir_of(url: str) -> str:
@@ -227,7 +229,10 @@ class Scanner:
                                 if len(buf) > MAX_BODY:
                                     break
                             body = bytes(buf)
-                        self.lim.ok(time.monotonic() - t0)
+                        # a big listing is slow because it's big, not because the site struggles:
+                        # allow a second per LISTING_BYTES_PER_SEC before it counts as slow
+                        elapsed = time.monotonic() - t0
+                        self.lim.ok(max(0.0, elapsed - len(body or b"") / LISTING_BYTES_PER_SEC))
                         return str(r.url), body
                     if status not in RETRY_STATUSES:
                         if status == 403:
@@ -369,6 +374,9 @@ class Scanner:
         self.catalog.finish_scan(scan_id, self.pages, self.files, status)
         summary = {"root": root, "pages": self.pages, "files": self.files, "errors": self.errors,
                    "removed_files": removed[0], "removed_dirs": removed[1], "status": status}
+        if extractor.partial:
+            log.info("Skipped %d files the site is still uploading (names ending in .!qB and the like) "
+                     "- they're picked up once they're complete", extractor.partial)
         log.info("Listing scan %s: %d pages, %d files%s%s", status, self.pages, self.files,
                  f", {self.errors} pages failed" if self.errors else "",
                  f", {removed[0]} files / {removed[1]} folders no longer on the site" if any(removed) else "")

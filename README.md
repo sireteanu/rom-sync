@@ -147,6 +147,15 @@ subfolder too (`Nintendo/Virtual Boy/T-En` when `Nintendo/Virtual Boy` is ticked
   with up to 4 parallel requests, pacing itself (it halves parallelism and doubles the delay on
   429/503/timeouts or slow answers and recovers gradually). It identifies itself as the site's own
   bulk downloader (see [Access to lolroms](#access-to-lolroms)).
+- **Big folders**: lolroms builds a whole listing before it sends anything, so its biggest folders
+  (PS2: thousands of files, 2.6 MB of HTML) take ~40 s. Listing pages may take up to 2 minutes
+  (`LISTING_READ_TIMEOUT`), and a page only counts as slow when it takes longer than its size
+  explains (`LISTING_BYTES_PER_SEC`, 50 KB/s) - so big folders don't make the scan back off.
+- **Unfinished uploads**: lolroms lists files it is still receiving (`Game (USA).zip.!qB`, with a
+  date and size like any file). Names ending in `.!qB`, `.part`, `.crdownload` and the like
+  (`PARTIAL_SUFFIXES`) are skipped - neither downloaded nor read as folders - and the scan's log
+  counts them; they're picked up once the site renames them. Any other link in a row with
+  `.file-meta` is a file, never a folder.
 - Every listing row gives the file's name, link and **date** - and, except in November 2026, its
   **size** (see [facts](#facts-about-lolromscom-this-relies-on)). Files are recognised from the
   link alone (`/Folder/Name.7z`); they are never requested during a scan. Links are kept in one
@@ -506,6 +515,10 @@ things to check. Trimmed copies of live pages are in `tests/fixtures/` (`test_pa
   `/bulk_download.py` (`User-Agent: LoLROMs Downloader/1.0`, `X-LoLRoms-Token: TransparentBanana`)
   get every listing; the token alone with another User-Agent does not. File downloads were not
   gated. The script itself downloads one folder's `.7z`/`.chd`/`.flac` files, one at a time.
+- **December 2026: unfinished uploads are listed.** The whole `Sony - PlayStation 2` folder
+  (5,789 rows) showed files like `007 - Everything or Nothing (Europe) (Fr,De).zip.!qB` (2.6 GB),
+  each with a date and size; requesting one answers the root listing. That folder's page was
+  2.6 MB and took ~37 s to arrive.
 - **December 2026: sizes are back** in file rows: `<span class="file-meta">2026-09-09 • 16 KB</span>`
   (whole numbers; November 2026 showed the date only). The page title is now "LoLSuite | ROMs".
 

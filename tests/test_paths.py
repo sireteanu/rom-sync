@@ -1,6 +1,8 @@
 """lolroms' plain folder and file links, and real pages from the site."""
 from __future__ import annotations
 
+import urllib.parse as up
+
 from conftest import file_status, scan, select
 
 from lolroms_sync.core.config import Config
@@ -115,3 +117,23 @@ def test_real_lolroms_folder_december_2026_shows_sizes_again():
         "Atari/Lynx/4Ttude (World) (v1.0) (Atari Lynx 30th Birthday) (Aftermarket) (Unl).7z":
             ("2026-09-09", "45 KB"),
     }
+
+
+def test_files_still_being_uploaded_are_skipped_not_read_as_folders(site_factory, app_factory):
+    """lolroms lists files it is still receiving ("Game (USA).zip.!qB", thousands of them in its
+    PS2 folder in December 2026) like any file. They are neither files to download nor folders
+    to read: reading each as a page flooded the site with requests and slowed every scan."""
+    from conftest import kids, sync, on_disk
+    site = site_factory("uploading")
+    c = app_factory(site)
+    scan(c)
+    assert not any("!qB" in up.unquote(p) for p, _ in site.requests)   # never requested
+    assert "Uploading (USA).zip.!qB" not in kids(c, "Atari/5200")      # not a folder
+    assert "Uploading (USA).zip.!qB" not in file_status(c, "Atari/5200")   # not a file either
+    assert "still uploading" in _log(c)
+    select(c, "Atari/5200")
+    sync(c)
+    assert not any("!qB" in f for f in on_disk(c.data))
+    site.files["Atari/5200"][-1] = "Uploading (USA).zip"                 # the upload finished
+    sync(c)
+    assert "Atari/5200/Uploading (USA).zip" in on_disk(c.data)

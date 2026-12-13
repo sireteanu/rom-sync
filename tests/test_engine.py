@@ -294,6 +294,9 @@ def test_downloads_get_their_own_connections_listings_share_http2(tmp_path):
             assert http2(downloads) is False
             # room for every parallel download the "auto" limit allows (parallel_max, default 4)
             assert downloads._transport._pool._max_connections >= 4 + 2
+            # lolroms builds a big listing (PS2: 2.6 MB) before sending a byte: listings may take
+            # up to 2 minutes; a download that stops sending for 15 s is retried as before
+            assert listings.timeout.read == 120.0 and downloads.timeout.read == 15.0
     asyncio.run(check())
 
 def test_daily_limit_pauses_and_the_next_sync_finishes(site, app_factory):

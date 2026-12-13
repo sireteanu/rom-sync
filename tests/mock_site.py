@@ -17,6 +17,9 @@ Modes (combine with commas):
   slowfile    Big.7z is streamed slowly (for Ctrl+C / progress tests)
   limitfile   adds Atari/5200/Limited.7z, which always answers with an HTML "limit" page
   bulk        adds Atari/Bulk with 60 slow-ish files (for parallel-download tests)
+  uploading   adds Atari/5200/Uploading (USA).zip.!qB, a file the site is still receiving: listed
+              with a date and size like any file (lolroms' PS2 folder, December 2026); requesting
+              it answers the root listing
   brokenfile  adds Atari/5200/Broken.7z, which always answers 502 (the site itself is fine)
   feed        serves /rss.xml like lolroms: the `feed_cap` most recently changed files, newest
               first (modify() and add_file() add entries; it starts with old entries elsewhere)
@@ -95,6 +98,8 @@ class MockSite:
         self.files = {k: list(v) for k, v in BASE_FILES.items()}
         if "limitfile" in self.modes:
             self.files["Atari/5200"].append("Limited.7z")
+        if "uploading" in self.modes:
+            self.files["Atari/5200"].append("Uploading (USA).zip.!qB")
         if "brokenfile" in self.modes:
             self.files["Atari/5200"].append("Broken.7z")
         self.top = list(TOP)
@@ -153,7 +158,8 @@ class MockSite:
             def do_GET(self):  # noqa: N802
                 u = up.urlparse(self.path)
                 path = up.unquote(u.path).strip("/")
-                is_file = path.lower().endswith(EXTS) and "/" in path or path in site.all_files()
+                is_file = (path.lower().endswith(EXTS) and "/" in path or path in site.all_files()) \
+                    and not path.lower().endswith(".!qb")            # an unfinished upload isn't served
                 with site._lock:
                     site.requests.append((self.path, dict(self.headers)))
                     if is_file:
