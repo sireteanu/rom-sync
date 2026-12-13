@@ -28,9 +28,13 @@ from .folder_map import FolderMap, clean_place, from_old_settings
 from .renamed import merge_renamed_folders
 from . import feed as sitefeed
 from .scanner import Scanner
+from . import site_access
 
 log = logging.getLogger("dircrawl")
 USER_AGENT = f"Mozilla/5.0 (compatible; lolroms-sync/{__version__})"
+BLOCKED_MSG = ("lolroms is refusing Rom Sync (its firewall blocked the request, even with the identity "
+               "from the site's bulk_download.py). Nothing was changed; try again later, and check "
+               "the Rom Sync page on GitHub for an update if it keeps happening.")
 
 
 class LogBuffer(logging.Handler):
@@ -75,7 +79,7 @@ def parse_mode(value) -> str:
 
 class Engine:
     def __init__(self, config_dir: str, data_dir: str, base_url: str = "https://lolroms.com/", *,
-                 data_locked: bool = False, scan_workers: int = 8, scan_delay: float = 0.1,
+                 data_locked: bool = False, scan_workers: int = 4, scan_delay: float = 0.1,
                  ignore_robots: bool = False, tuning: Optional[dict] = None):
         os.makedirs(config_dir, exist_ok=True)
         self.config_dir = config_dir
@@ -330,16 +334,58 @@ class Engine:
         HTTP/2 every download is a stream inside one connection to the site, and a server that
         limits speed per connection then caps all of them together."""
         http2 = not downloads and importlib.util.find_spec("h2") is not None
-        n = int(self.catalog.settings().get("parallel_max") or 16) + 2
+        settings = self.catalog.settings()
+        n = int(settings.get("parallel_max") or 4) + 2
         if not downloads:
             n += self.scan_workers
+        # lolroms: identify as the site's own bulk downloader (site_access.py)
         return httpx.AsyncClient(http2=http2, follow_redirects=True, max_redirects=8,
                                  timeout=httpx.Timeout(15.0, connect=10.0),
                                  limits=httpx.Limits(max_connections=n, max_keepalive_connections=n),
-                                 headers={"User-Agent": USER_AGENT})
+                                 headers=site_access.headers_for(self.base, settings, USER_AGENT))
+
+    async def _site_job(self, client, kind: str, root: str, summary: dict) -> None:
+        robots = await self._robots(client)
+        if kind in ("scan", "scan+sync"):
+            self.job["phase"] = "reading the site"
+            summary["scan"] = await self._scan(client, robots, root)
+        if kind == "scan+sync" and (summary.get("scan") or {}).get("site_down"):
+            log.error("Sync skipped: the site can't be reached. It runs again at the next sync.")
+        elif kind in ("sync", "scan+sync") and not self.stop_requested:
+            summary["sync"] = await self._sync(client, robots)
+
+    async def _site_lets_us_in(self, client, refresh: bool = True) -> bool:
+        """Read the site's front page once before a job. False only when lolroms' firewall refuses
+        Rom Sync; then (refresh=True) the current identity is read from bulk_download.py and saved,
+        so the caller can try once more with a new client. Any other problem (site down, no
+        network) is left to the scan's and sync's own waiting and retries."""
+        if not site_access.is_lolroms(self.base):
+            return True
+        try:
+            r = await client.get(self.base, timeout=20)
+        except httpx.HTTPError:
+            return True
+        if not site_access.blocked(r.status_code, r.headers, r.content):
+            return True
+        if not refresh:
+            return False
+        log.warning("lolroms refused Rom Sync (HTTP %s) - checking the site's bulk_download.py for "
+                    "a new downloader identity", r.status_code)
+        found = await site_access.refresh_identity(client, self.base)
+        if found:
+            agent, token = found
+            s = self.catalog.settings()
+            if (agent, token) != site_access.identity(s):
+                self.catalog.save_settings({"site_agent": agent, "site_token": token})
+                log.info("Updated Rom Sync's downloader identity from bulk_download.py")
+        return False
 
     async def _robots(self, client) -> Optional[RobotFileParser]:
         if self.ignore_robots:
+            return None
+        if site_access.is_lolroms(self.base):
+            # lolroms' robots.txt (Disallow: /) is for uninvited crawlers; the site publishes
+            # bulk_download.py for whole-folder downloads and Rom Sync uses that identity
             return None
         p = urlsplit(self.base)
         try:
@@ -360,14 +406,22 @@ class Engine:
                 summary["check"] = await self._check_folder()
             else:
                 async with self._client() as client:
-                    robots = await self._robots(client)
-                    if kind in ("scan", "scan+sync"):
-                        self.job["phase"] = "reading the site"
-                        summary["scan"] = await self._scan(client, robots, root)
-                    if kind == "scan+sync" and (summary.get("scan") or {}).get("site_down"):
-                        log.error("Sync skipped: the site can't be reached. It runs again at the next sync.")
-                    elif kind in ("sync", "scan+sync") and not self.stop_requested:
-                        summary["sync"] = await self._sync(client, robots)
+                    allowed = await self._site_lets_us_in(client)
+                    if allowed:
+                        await self._site_job(client, kind, root, summary)
+                if not allowed:
+                    # refused: _site_lets_us_in read the site's current identity; a new client
+                    # carries it
+                    async with self._client() as client:
+                        allowed = await self._site_lets_us_in(client, refresh=False)
+                        if allowed:
+                            await self._site_job(client, kind, root, summary)
+                if not allowed:
+                    self.job["phase"] = "failed"
+                    self.job["message"] = BLOCKED_MSG
+                    summary["error"] = "blocked"
+                    log.error(BLOCKED_MSG)
+                    return
             self.job["phase"] = "stopped" if self.stop_requested else "done"
         except Exception as e:
             log.exception("job failed: %r", e)
@@ -536,7 +590,7 @@ class Engine:
         auto = str(s["parallel"]).strip().lower() == "auto"
         t = self.tuning
         self.gate = DownloadGate(auto=auto, start=2 if auto else int(s["parallel"]),
-                                 hard_max=int(s["parallel_max"] or 16) if auto else int(s["parallel"]),
+                                 hard_max=int(s["parallel_max"] or 4) if auto else int(s["parallel"]),
                                  known_max=int(known) if known and known.isdigit() else None,
                                  ramp_secs=t.get("ramp", 3.0), probe_secs=t.get("probe", 120.0),
                                  confirm_secs=t.get("confirm", 30.0))

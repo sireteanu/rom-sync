@@ -58,6 +58,11 @@ BASE_FILES = {
 # root listing; like the real site, Arcade is only linked from the header bar (not the listing)
 TOP = ["Acorn", "ACT - Apricot PC Xi", "Atari"]
 HEADER_DIRS = ["Arcade"]
+
+# Cloudflare's firewall page as lolroms sends it to refused clients (shortened)
+BLOCK_PAGE = (b"<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head>"
+              b"<body><div id=\"cf-error-details\"><h1>Sorry, you have been blocked</h1>"
+              b"<h2>You are unable to access lolroms.com</h2></div></body></html>")
 EXTS = (".7z", ".zip", ".iso", ".txt", ".rar", ".dat")
 BIG = 3_000_000
 SMALL = 40_000
@@ -115,6 +120,15 @@ class MockSite:
         self.daily_limit = None
         self.down = None
         self.down_after = None
+        # mode "gated" (lolroms since December 2026): robots.txt says Disallow: /, and listing pages
+        # answer Cloudflare's block page (403) unless the request identifies itself like the site's
+        # bulk_download.py. script_agent/script_token are what that script shows (they can differ
+        # from what the site accepts, to test a stale or changed script).
+        self.agent = "LoLROMs Downloader/1.0"
+        self.token = "TransparentBanana"
+        self.script_agent = None
+        self.script_token = None
+        self.script_status = 200
         self.active = 0
         self.peak_active = 0
         self.completed = 0
@@ -163,7 +177,15 @@ class MockSite:
                     return self._send(site.down, b"<html><head><title>Connection timed out</title></head>"
                                                  b"<body>The web server is not responding.</body></html>")
                 if u.path == "/robots.txt":
+                    if "gated" in site.modes:
+                        return self._send(200, b"User-agent: *\r\nDisallow: /", "text/plain")
                     return self._send(404, b"")
+                if u.path == "/bulk_download.py":
+                    if site.script_status != 200:
+                        return self._send(site.script_status, BLOCK_PAGE)
+                    return self._send(200, site.script().encode(), "text/plain; charset=utf-8")
+                if "gated" in site.modes and not is_file and not site.lets_in(self.headers):
+                    return self._send(403, BLOCK_PAGE)
                 if u.path == "/rss.xml":
                     if "feed" not in site.modes:
                         return self._send(404, b"not found")
@@ -281,6 +303,18 @@ class MockSite:
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     # ---- site content ----
+    def lets_in(self, headers) -> bool:
+        return (headers.get("User-Agent") == self.agent
+                and headers.get("X-LoLRoms-Token") == self.token)
+
+    def script(self) -> str:
+        """lolroms' bulk_download.py as served (only the parts Rom Sync reads, same layout)."""
+        agent = self.script_agent or self.agent
+        token = self.script_token or self.token
+        return ("# Instructions\n# pip install requests beautifulsoup4\n\nimport requests\n\n"
+                "session = requests.Session()\n\nsession.headers.update({\n"
+                f'"User-Agent": "{agent}",\n"X-LoLRoms-Token": "{token}"\n}})\n')
+
     def _version(self, path):
         return self.versions.get(path, (0, DEFAULT_DATE, 0))
 

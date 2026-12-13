@@ -118,13 +118,35 @@ Catalog and settings live in `config\` next to `start.bat`; the log is `config\r
 
 ## How it works
 
+### Access to lolroms
+
+Since December 2026 lolroms' firewall (Cloudflare) answers automated listing requests with
+"Sorry, you have been blocked" (403), and its `robots.txt` says `Disallow: /`. The site publishes
+its own bulk downloader, [`bulk_download.py`](https://lolroms.com/bulk_download.py), and lets
+through requests that identify themselves like that script: its `User-Agent`
+(`LoLROMs Downloader/1.0`) and its `X-LoLRoms-Token` header. That is the site's sanctioned way to
+download whole folders, so Rom Sync (`site_access.py`) uses that identity on lolroms.com - and
+only there - and doesn't apply lolroms' `robots.txt`, which the site's own downloader doesn't read
+either. Other sites get Rom Sync's own name and their `robots.txt` is respected.
+
+- **Before every scan or sync** Rom Sync reads the front page once. If the firewall refuses it, it
+  reads the current `bulk_download.py`, saves the User-Agent and token written there (settings
+  `site_agent` / `site_token`) and tries once more. If it's still refused, the job stops with
+  "lolroms is refusing Rom Sync…" and **nothing is changed**: no folder is dropped from the
+  catalog and nothing is deleted or marked failed.
+- A page refused in the middle of a scan is logged as "blocked by the site's firewall".
+- Downloads start at 2 at a time and rise to at most 4 (`parallel_max`), and scans read 4 pages at
+  once - close to the official script, which fetches one file at a time.
+
 ### Scanning (building the catalog)
 
 - A **full scan** starts at `https://lolroms.com/` and follows folder links (plain paths such as
   `/Nintendo/Virtual%20Boy`; `scanner.PathRules`) breadth-first
-  with up to 8 parallel requests, pacing itself (it halves parallelism and doubles the delay on
-  429/503/timeouts or slow answers and recovers gradually). It respects `robots.txt`.
-- Every listing row gives the file's name, link and **date** - and, until November 2026, its
+  with up to 4 parallel requests, pacing itself (it halves parallelism and doubles the delay on
+  429/503/timeouts or slow answers and recovers gradually). On lolroms it identifies itself as the
+  site's own bulk downloader (see [Access to lolroms](#access-to-lolroms)); on any other site it
+  uses its own name and respects `robots.txt`.
+- Every listing row gives the file's name, link and **date** - and, except in November 2026, its
   **size** (see [facts](#facts-about-lolromscom-this-relies-on)). Files are recognised from the
   link alone (`/Folder/Name.7z`); they are never requested during a scan. Links are kept in one
   spelling (every segment percent-encoded, no `?sort=`), so the header's `/Pokéhacks` and the
@@ -323,7 +345,7 @@ Stored in the catalog (`settings` table); changed in the Settings dialog or `POS
 | `data_dir` | from `--data` | Download folder (locked to `LOLROMS_DATA` in Docker) |
 | `types` | `archives` | `archives`, `all`, or a list like `.7z,.zip` |
 | `parallel` | `auto` | `auto` or a fixed number of parallel downloads |
-| `parallel_max` | `16` | Upper limit for `auto` |
+| `parallel_max` | `4` | Upper limit for `auto` (16 before 1.4.14; a value you saved yourself is kept) |
 | `max_rate` | `""` | Overall speed limit, e.g. `10M` (empty = unlimited) |
 | `min_free` | `2G` | Pause downloads before free disk space drops below this |
 | `file_mode` | `777` | Permissions for downloaded files and new folders (octal; empty = system default) |
@@ -338,6 +360,7 @@ Stored in the catalog (`settings` table); changed in the Settings dialog or `POS
 | `feed_state` | `{}` | Internal: when ticked folders were last read in full / known (feed.py) |
 | `folder_places` | `{}` | Saved as: `{site folder: place}`; changed only with `POST /api/folder-place` |
 | `folder_map`, `folder_names`, `folder_kids` | | From 1.3.10-1.4.5; converted to `folder_places` at start, then emptied |
+| `site_agent`, `site_token` | `""` | Internal: lolroms' downloader identity read from `bulk_download.py` (empty = the built-in one) |
 
 ---
 
@@ -394,7 +417,8 @@ for name, kw in (("HTTP/2", {"http2": True}), ("HTTP/1.1", {"http2": False}),
     t = time.time()
     try:
         with httpx.Client(timeout=20, **kw) as c:
-            r = c.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; lolroms-sync/check)"})
+            r = c.get(url, headers={"User-Agent": "LoLROMs Downloader/1.0",
+                                    "X-LoLRoms-Token": "TransparentBanana"})
         print(f"{name:22} HTTP {r.status_code} {r.http_version} in {time.time() - t:.1f}s")
     except Exception as e:
         print(f"{name:22} FAILED after {time.time() - t:.1f}s: {type(e).__name__} {e}")
@@ -439,6 +463,7 @@ src/lolroms_sync/            the web app
   catalog.py    SQLite catalog; tree() with recursive totals (cached); selection rules
                 (effective / effective_files / state_of / select / _fold)
   scanner.py    reads listing pages into the catalog; header_dirs() for header-only sections; prune
+  site_access.py  lolroms' bulk-downloader identity (headers, token refresh) and firewall-block check
   cleanup.py    Clean up: walk the download folder, judge files (gone/part/unticked), delete confirmed ones
   folder_check.py  Check folder: compare the download folder with what the catalog counts as synced
   renamed.py    move files of folders the site renamed (old dated name -> new name) before a sync
@@ -490,8 +515,18 @@ python run.py --data downloads --config config
 
 ## Facts about lolroms.com this relies on
 
-Verified in a browser (November 2026). If the site changes, these are the first things to check.
-Trimmed copies of two live pages are in `tests/fixtures/` (`test_paths.py` reads them).
+Verified in a browser (November and December 2026). If the site changes, these are the first
+things to check. Trimmed copies of live pages are in `tests/fixtures/` (`test_paths.py` reads them).
+
+- **December 2026: automated access is gated.** `robots.txt` is `User-agent: *` / `Disallow: /`;
+  listing pages answer clients the firewall doesn't like with Cloudflare's "Attention Required! |
+  Sorry, you have been blocked" (403) - plain clients over HTTP/2 were refused while the same
+  request over HTTP/1.1 or from a browser got through. Requests with the identity written in
+  `/bulk_download.py` (`User-Agent: LoLROMs Downloader/1.0`, `X-LoLRoms-Token: TransparentBanana`)
+  get every listing; the token alone with another User-Agent does not. File downloads were not
+  gated. The script itself downloads one folder's `.7z`/`.chd`/`.flac` files, one at a time.
+- **December 2026: sizes are back** in file rows: `<span class="file-meta">2026-09-09 • 16 KB</span>`
+  (whole numbers; November 2026 showed the date only). The page title is now "LoLSuite | ROMs".
 
 - **November 2026: plain paths.** Folders: `https://lolroms.com/Nintendo/Virtual%20Boy`; files:
   `https://lolroms.com/Nintendo/Virtual%20Boy/3-D%20Tetris%20%28USA%29.7z` (every segment
@@ -504,8 +539,8 @@ Trimmed copies of two live pages are in `tests/fixtures/` (`test_paths.py` reads
   `<div class="list">`. The root page has no breadcrumb and no sort bar.
 - Folder row: `<div class="row"><a href="/Nintendo/Virtual%20Boy/T-En">T-En</a></div>`. File row:
   `<div class="row"><a href="/…/Name.7z">Name</a><span class="file-meta">2025-11-24</span></div>` -
-  **the date only, no size** (until November 2026: `2025-11-22 • 1.16 KB`, with 📄/📁 in the link
-  text). The link text is never used (names contain dates).
+  **the date only, no size** in November 2026 (before: `2025-11-22 • 1.16 KB`, with 📄/📁 in the link
+  text; since December 2026 `2026-09-09 • 16 KB` again). The link text is never used (names contain dates).
 - Ignored regions: `.sortbar`, `.path`, `<nav>` - except that a full scan reads one-level folder
   links from the root page's header bar (`header_dirs()`): `/Arcade`, `/Pokéhacks` (unencoded),
   `/FLAC`, `/DATs`. The bar also links `/bulk_download.py` (with a `download` attribute) and

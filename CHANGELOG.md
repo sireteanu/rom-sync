@@ -5,6 +5,30 @@ release. Newest first.
 
 ## [Unreleased]
 
+## [1.4.14] - 2026-12-13
+
+### Fixed
+- **Works with lolroms.com again.** The site's firewall now turns automated tools away ("Sorry,
+  you have been blocked"), so scans found nothing. lolroms publishes its own bulk downloader
+  (`bulk_download.py`) and lets requests through that identify themselves the same way, and Rom
+  Sync now does exactly that on lolroms.com. lolroms' robots.txt, which asks other crawlers to
+  stay away, isn't applied to this sanctioned way in; every other site still gets Rom Sync's own
+  name and has its robots.txt respected.
+
+### New
+- **Keeps up if the site changes its downloader.** When lolroms refuses Rom Sync, it reads the
+  site's current `bulk_download.py`, picks up the identity written there and tries again.
+- **A clear message when the site still says no.** The scan or sync stops with "lolroms is
+  refusing Rom Sync", and nothing in your catalog or download folder is changed, instead of a scan
+  that quietly finds 0 pages.
+
+### Changed
+- **Gentler on the site by default**, closer to its own downloader (one file at a time): parallel
+  downloads now go up to 4 instead of 16, and scans read 4 pages at a time instead of 8. A limit
+  you set yourself in Settings is kept.
+- **File sizes are shown again** for files you haven't downloaded yet, because lolroms lists them
+  again.
+
 ## [1.4.13] - 2026-11-15
 
 ### Changed

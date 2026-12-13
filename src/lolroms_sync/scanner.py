@@ -26,6 +26,7 @@ from .core.urls import UrlRules
 from .core.util import FetchError
 
 from .catalog import Catalog
+from . import site_access
 
 log = logging.getLogger("dircrawl")
 
@@ -237,6 +238,14 @@ class Scanner:
                         self.lim.ok(time.monotonic() - t0)
                         return str(r.url), body
                     if status not in RETRY_STATUSES:
+                        if status == 403:
+                            head = bytearray()
+                            async for chunk in r.aiter_bytes():
+                                head += chunk
+                                if len(head) > 20000:
+                                    break
+                            if site_access.blocked(status, r.headers, bytes(head)):
+                                raise FetchError("HTTP 403: blocked by the site's firewall")
                         raise FetchError(f"HTTP {status}")
                     err = f"HTTP {status}"
                     if status in THROTTLE_STATUSES:

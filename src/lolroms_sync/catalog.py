@@ -21,7 +21,7 @@ SYNCED_WORDS = ("new", "updated", "resumed", "up to date", "already in folder")
 DEFAULT_SETTINGS = {
     "types": "archives",            # archives | all | ".7z,.zip"
     "parallel": "auto",             # auto | number
-    "parallel_max": 16,
+    "parallel_max": 4,              # lolroms' own downloader takes one file at a time; stay close
     "max_rate": "",                 # "" = unlimited, e.g. "5M"
     "min_free": "2G",
     "file_mode": "777",             # permissions for downloaded files and new folders; "" = system default
@@ -40,6 +40,8 @@ DEFAULT_SETTINGS = {
     "folder_names": {},             # 1.4.1-1.4.2 "Saved as" names (converted to folder_places)
     "folder_places": {},            # {site folder: place on disk} - "Saved as" (folder_map.py)
     "folder_kids": {},              # {site folder: where its subfolders go} - "Saved as"
+    "site_agent": "",               # internal: lolroms' downloader User-Agent read from bulk_download.py
+    "site_token": "",               # internal: its X-LoLRoms-Token ("" = built-in, site_access.py)
 }
 
 

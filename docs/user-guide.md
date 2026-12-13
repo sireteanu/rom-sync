@@ -224,7 +224,7 @@ Open the menu (☰, top right) and choose **Settings**.
 |---|---|
 | Download folder | Where files go (fixed in Docker - set by the container's folder mapping) |
 | File types | Archives (zip, 7z, rar…), everything the site lists, or only the extensions you name |
-| Parallel downloads | *As many as the server allows* (recommended, with an upper limit) or a fixed number |
+| Parallel downloads | *As many as the server allows* (recommended; upper limit 4 by default, as the site's own downloader takes one file at a time) or a fixed number |
 | Speed limit | e.g. `10M` for 10 MB/s; empty = unlimited |
 | Keep free on disk | Downloads pause before free space drops below this (default 2G) |
 | When the site is down, wait up to … hours | How long a sync waits for lolroms.com to come back before pausing (default 12; 0 = don't wait) |
@@ -283,6 +283,13 @@ ticking its subfolders leaves its own files out).
 the old one. The log's first lines say which catalog it uses and warn if the download folder
 already has files. Check that the container's `/config` mapping points at the folder with your
 old `catalog.db` (your ticks are stored there), then Compose Up again.
+
+**The log says "lolroms is refusing Rom Sync".** lolroms only lets automated downloads through
+when they identify themselves like its own bulk downloader (`bulk_download.py` on the site), and
+Rom Sync does that. When the site refuses it anyway, Rom Sync first reads the site's current
+`bulk_download.py` and tries again with what it finds there; this message means that didn't work
+either. Nothing in your catalog or download folder was changed. Try again later, and look for a
+newer Rom Sync on GitHub if it keeps happening.
 
 **Rom Sync can't reach the site, but it loads in your browser.** Rom Sync waits (Settings → "scans
 wait up to") and carries on by itself once it gets through. If it never does while the site works

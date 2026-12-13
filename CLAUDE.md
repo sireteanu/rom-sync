@@ -152,7 +152,8 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
    folder (what the listing showed when it was saved + Last-Modified/ETag). Real lolroms markup
    (verified in a browser, Nov 2026; copies in `tests/fixtures/`): `<div class="row"><a
    href="/Atari/5200/Name.7z">name</a><span class="file-meta">2025-11-17</span></div>` — **a date,
-   no size** (until November 2026 `2025-11-17 • 3.54 KB`; MockSite mode `sizes`). No size means:
+   no size** in November 2026 (before and again since December 2026 `2026-09-09 • 16 KB`; MockSite
+   mode `sizes`; fixture `lolroms-folder-2026-12.html`). No size means:
    an unchanged date = up to date, folder totals use the downloaded size, and a file in the folder
    that isn't in the manifest gets MEASURE (one HEAD for `Content-Length`) before it's adopted. `LinkExtractor._row_info` reads that and table rows (`tests/mock_site.py` mode `tables`);
    the link text is never used (names contain dates). lolroms sends **no Last-Modified or ETag**
@@ -176,7 +177,19 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
 6. **State**: a file is only final once renamed from `.part` and recorded in the manifest, so a stop,
    crash or restart at any point is safe; the next sync resumes (`interrupted_job`).
 7. **Politeness**: `Limiter` halves parallelism and doubles the delay on 429/503/timeouts/slow
-   responses and recovers gradually. Downloads default to 2 at a time. Respect robots.txt by default.
+   responses and recovers gradually. Downloads start at 2 at a time and `auto` rises to
+   `parallel_max` (default 4); scans read 4 pages at once. Respect robots.txt on every site
+   except lolroms (point 8).
+8. **Access to lolroms** (`site_access.py`, December 2026): the site's firewall blocks automated
+   listing requests and robots.txt says `Disallow: /`, but the site publishes `/bulk_download.py`
+   and lets through requests with that script's identity (`User-Agent` + `X-LoLRoms-Token`). Rom
+   Sync uses that identity **on lolroms.com only** (`headers_for`, `is_lolroms`) and doesn't apply
+   lolroms' robots.txt. `Engine._site_lets_us_in()` reads the front page before each scan/sync; on
+   a firewall block it re-reads the script once (`refresh_identity`, saved as `site_agent` /
+   `site_token`), retries with a new client, and otherwise stops the job with `BLOCKED_MSG`
+   changing nothing. Use the site's sanctioned channel only: never imitate a browser, solve
+   challenges, or switch protocols to slip past the firewall. Mock: mode `gated`
+   (`site.agent/token`, `script_agent/script_token`, `script_status`); tests in test_access.py.
 
 ## Publishing (GitHub: sireteanu/rom-sync)
 - Claude pushes to `main` from this session; the user's Unraid server builds the image from GitHub

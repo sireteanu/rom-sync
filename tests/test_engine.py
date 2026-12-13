@@ -297,7 +297,9 @@ def test_finds_and_remembers_the_servers_limit(site_factory, app_factory):
 def test_rechecks_and_rises_when_the_server_allows_more(site_factory, app_factory):
     site = site_factory("bulk")
     site.max_conc = 2
-    c = app_factory(site, tuning={"ramp": 0.2, "confirm": 0.5, "probe": 1}, settings={"parallel": "auto"})
+    # parallel_max above the default 4, so the gate has room to rise
+    c = app_factory(site, tuning={"ramp": 0.2, "confirm": 0.5, "probe": 1},
+                    settings={"parallel": "auto", "parallel_max": 16})
     scan(c)
     select(c, "Atari")
     timer = threading.Timer(2.0, lambda: setattr(site, "max_conc", 6))
@@ -332,7 +334,8 @@ def test_downloads_get_their_own_connections_listings_share_http2(tmp_path):
         async with e._client() as listings, e._client(downloads=True) as downloads:
             assert http2(listings) is True
             assert http2(downloads) is False
-            assert downloads._transport._pool._max_connections >= 16
+            # room for every parallel download the "auto" limit allows (parallel_max, default 4)
+            assert downloads._transport._pool._max_connections >= 4 + 2
     asyncio.run(check())
 
 def test_daily_limit_pauses_and_the_next_sync_finishes(site, app_factory):

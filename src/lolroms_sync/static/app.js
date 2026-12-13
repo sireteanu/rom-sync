@@ -726,7 +726,7 @@ $("#settings-save").addEventListener("click", async (e) => {
     scan_wait_minutes: form.scan_wait_minutes.value || 0,
     resume_interrupted: form.resume_interrupted.checked,
   };
-  if (auto) body.parallel_max = form.parallel_n.value || 16;
+  if (auto) body.parallel_max = form.parallel_n.value || 4;
   if (!form.data_dir.readOnly) body.data_dir = form.data_dir.value.trim();
   try {
     await api("/api/settings", { method: "POST", body });

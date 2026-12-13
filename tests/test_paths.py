@@ -163,3 +163,25 @@ def test_real_lolroms_pages_november_2026():
         "DATs/fixdats/Atari - 8-bit Family (20260918-122830).dat": ("2026-09-18", None),
         "DATs/fixdats/Sinclair - ZX Spectrum +3 (20260516-213859).dat": ("2026-07-26", None),
     }
+
+
+def test_real_lolroms_folder_december_2026_shows_sizes_again():
+    """Trimmed copy of the live Atari/Lynx listing, December 2026: the file rows show
+    "date • size" again (only the date in November 2026)."""
+    import os
+    from lolroms_sync.core.extract import LinkExtractor
+    from lolroms_sync.core.constants import DEFAULT_IGNORE_CLASSES, DOWNLOAD_EXTENSIONS
+    page = open(os.path.join(os.path.dirname(__file__), "fixtures", "lolroms-folder-2026-12.html"), "rb").read()
+    cfg = Config(start_url="https://lolroms.com/Atari/Lynx", keep_params=frozenset(),
+                 ignore_classes=DEFAULT_IGNORE_CLASSES | {"path"}, download_exts=DOWNLOAD_EXTENSIONS)
+    r = PathRules(cfg, "Atari/Lynx")
+    assert shown_dir(page) == "Atari/Lynx"
+    links, files, _ = LinkExtractor(cfg, r).extract(page, "https://lolroms.com/Atari/Lynx")
+    assert links == []
+    got = {r.rel_path(u): (i.date, i.size) for u, i in files.items()}
+    assert got == {
+        "Atari/Lynx/2048 (World) (Aftermarket) (Unl).7z": ("2026-09-09", "16 KB"),
+        "Atari/Lynx/3D Barrage (World) (Beta).7z": ("2026-09-09", "26 KB"),
+        "Atari/Lynx/4Ttude (World) (v1.0) (Atari Lynx 30th Birthday) (Aftermarket) (Unl).7z":
+            ("2026-09-09", "45 KB"),
+    }
