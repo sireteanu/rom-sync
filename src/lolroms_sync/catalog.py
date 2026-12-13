@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import threading
 import time
@@ -30,16 +29,12 @@ DEFAULT_SETTINGS = {
     "feed_state": {},               # internal: when ticked folders were last read (feed.py)
     "resume_interrupted": True,     # restart a sync that was cut off (crash, reboot, restart)
     "interrupted_job": "",          # set while a sync runs; cleared when it ends normally
-    "check_remote": False,
     "outage_wait_hours": 12,         # how long a sync waits for the site when it's down
     "scan_wait_minutes": 30,         # how long a scan (or a sync's refresh) waits for it
     "sync_every_hours": 0,          # 0 = off
     "full_scan_every_days": 7,      # 0 = off (only when sync schedule is on, or on its own)
     "data_dir": "",                 # set at start-up from --data unless changed in the UI
-    "folder_map": [],               # 1.3.10-1.4.2 Folder map rules (converted to folder_places)
-    "folder_names": {},             # 1.4.1-1.4.2 "Saved as" names (converted to folder_places)
     "folder_places": {},            # {site folder: place on disk} - "Saved as" (folder_map.py)
-    "folder_kids": {},              # {site folder: where its subfolders go} - "Saved as"
     "site_agent": "",               # internal: lolroms' downloader User-Agent read from bulk_download.py
     "site_token": "",               # internal: its X-LoLRoms-Token ("" = built-in, site_access.py)
 }
@@ -50,31 +45,6 @@ OWN = "/."          # selection key suffix: "Nintendo/Super Famicom/." = only th
 
 def parent_of(path: str) -> str:
     return path.rsplit("/", 1)[0] if "/" in path else ""
-
-
-# lolroms names many folders after their set's date and renames them when a newer set arrives:
-# "Acorn/Archimedes (20231029-220453)" -> "Acorn/Archimedes (20261001-120000)". Some folders use a
-# second form: "NEC/PC Engine CD & TurboGrafx CD (2026-10-14 05-51-53)".
-SET_DATE = re.compile(r"\s*\((\d{8}-\d{6}|\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})\)$")
-
-
-def set_date_key(name: str) -> str:
-    """The set date as 14 digits (both forms compare correctly), "" when the name has none."""
-    m = SET_DATE.search(name)
-    return re.sub(r"\D", "", m.group(1)) if m else ""
-
-
-def set_stem(name: str) -> str:
-    """A folder name without its set date, for recognising a renamed folder."""
-    return SET_DATE.sub("", name).strip().casefold()
-
-
-def renamed_path(path: str, renames: dict) -> str:
-    """Apply {old folder: new folder} (from Catalog.follow_renames) to a path below one of them."""
-    for old in sorted(renames, key=len, reverse=True):
-        if path == old or path.startswith(old + "/"):
-            return renames[old] + path[len(old):]
-    return path
 
 
 def ancestors(path: str):
@@ -168,41 +138,6 @@ class Catalog:
         if fixes:
             self.invalidate()
         return len(fixes)
-
-    def migrate_query_urls(self, base: str) -> int:
-        """Catalogs from before November 2026 store lolroms' old links (?file=Atari%2F5200%2FGame.7z,
-        ?dir=Atari%2F5200), which the site now answers with its root page. Rewrite them as the plain
-        paths it uses now (https://lolroms.com/Atari/5200/Game.7z), keeping what is known about
-        each file (synced state, dates). -> number of files rewritten."""
-        from urllib.parse import parse_qsl, quote, urlsplit
-        base = base.rstrip("/") + "/"
-
-        def new_url(url: str, key: str) -> Optional[str]:
-            for k, v in parse_qsl(urlsplit(url).query, keep_blank_values=True):
-                if k.lower() == key:
-                    return base + quote(v.strip("/"), safe="/")
-            return None
-
-        with self.lock:
-            rows = list(self.db.execute("SELECT url FROM files WHERE url LIKE '%?file=%' OR url LIKE '%&file=%'"))
-            have = {u for (u,) in self.db.execute("SELECT url FROM files WHERE url NOT LIKE '%?%'")}
-            n = 0
-            for (old,) in rows:
-                new = new_url(old, "file")
-                if new is None:
-                    continue
-                if new in have:                              # already read under its new address
-                    self.db.execute("DELETE FROM files WHERE url=?", (old,))
-                else:
-                    self.db.execute("UPDATE files SET url=? WHERE url=?", (new, old))
-                    have.add(new)
-                    n += 1
-            for path, url in list(self.db.execute("SELECT path, url FROM dirs WHERE url LIKE '%dir=%'")):
-                self.db.execute("UPDATE dirs SET url=? WHERE path=?", (new_url(url, "dir") or base, path))
-            self.db.commit()
-        if rows:
-            self.invalidate()
-        return n
 
     def missing_ticks(self) -> list:
         """Ticked folders the catalog doesn't have (any more): the site removed or renamed them."""
@@ -332,52 +267,6 @@ class Catalog:
             self.db.commit()
         self.invalidate()
         return len(gone_files), len(gone_dirs)
-
-    def follow_renames(self) -> dict:
-        """After a scan: a ticked folder the site no longer lists, whose parent now lists a folder
-        with the same name and another set date, was renamed by the site - move its ticks there.
-        -> {old folder: new folder} for every renamed folder found."""
-        with self.lock:
-            dirs = {p for (p,) in self.db.execute("SELECT path FROM dirs")}
-            kids: dict = {}
-            for p, par, name in self.db.execute("SELECT path, parent, name FROM dirs WHERE path<>''"):
-                kids.setdefault(par or "", []).append((name or p.rsplit("/", 1)[-1], p))
-            renames: dict = {}
-
-            def resolve(path: str) -> Optional[str]:
-                parts, cur = path.split("/"), ""
-                for i, seg in enumerate(parts):
-                    cand = f"{cur}/{seg}" if cur else seg
-                    if cand in dirs:
-                        cur = cand
-                        continue
-                    stem = set_stem(seg)
-                    hits = [(n, p) for n, p in kids.get(cur, ())
-                            if set_stem(n) == stem and (SET_DATE.search(n) or SET_DATE.search(seg))]
-                    if not hits:
-                        return None
-                    # newest set first, if the site lists more than one
-                    name, new = max(hits, key=lambda h: set_date_key(h[0]))
-                    renames["/".join(parts[:i + 1])] = new
-                    cur = new
-                return cur
-
-            moved = []
-            for key, include in self.db.execute("SELECT path, include FROM selection").fetchall():
-                folder = key[:-len(OWN)] if key.endswith(OWN) else key
-                if not folder or folder in dirs:
-                    continue
-                new = resolve(folder)
-                if new and new != folder:
-                    moved.append((key, new + key[len(folder):], include))
-            for old, new, include in moved:
-                self.db.execute("DELETE FROM selection WHERE path=?", (old,))
-                self.db.execute("INSERT OR IGNORE INTO selection VALUES (?,?)", (new, include))
-            if moved:
-                self.db.commit()
-        if moved:
-            self.invalidate()
-        return renames
 
     def commit(self):
         with self.lock:

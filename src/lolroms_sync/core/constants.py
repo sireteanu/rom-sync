@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import re
 
-from .. import __version__
-
 ARCHIVE_EXTENSIONS = frozenset({
     ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab", ".lzh",
     ".lha", ".arj", ".ace",
@@ -43,23 +41,15 @@ SKIP_EXTENSIONS = frozenset({
     ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf",
 })
 
-TRACKING_PARAMS = frozenset({"utm_source", "utm_medium", "utm_campaign", "utm_term",
-                             "utm_content", "fbclid", "gclid", "ref", "sessionid", "phpsessid"})
-
-# class / id names (exact token match) that mark site header / navigation blocks
-NAV_TOKENS = frozenset({"nav", "navbar", "navigation", "navbar-nav", "main-nav", "top-nav",
-                        "topnav", "site-nav", "menu", "main-menu", "site-header", "header",
-                        "page-header", "masthead", "topbar", "top-bar"})
-# class / id names whose contents are always ignored
+# class / id names whose contents are always ignored (lolroms' sort links and back link); the
+# scanner adds "path" (the breadcrumb). The <nav> header bar is skipped too.
 DEFAULT_IGNORE_CLASSES = frozenset({"sortbar", "back"})
-SECTIONING_TAGS = frozenset({"article", "section", "main", "aside"})
 STOP_TAGS = frozenset({"body", "html", "-document"})
 
 RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524})
 THROTTLE_STATUSES = frozenset({429, 503})
 MAX_BODY = 25_000_000
 CHUNK = 256 * 1024
-DEFAULT_UA = f"Mozilla/5.0 (compatible; lolroms-sync/{__version__})"
 
 _EXT_RE = re.compile(r"(\.[a-z0-9]{1,10})(?:\.\d{1,3})?$")      # ".7z", also ".7z.001"
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

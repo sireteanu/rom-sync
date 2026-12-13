@@ -60,7 +60,6 @@ def main(argv=None) -> int:
     ap.add_argument("--host", default=env("LOLROMS_HOST", "127.0.0.1"),
                     help="address to listen on; 0.0.0.0 to reach it from other devices (env LOLROMS_HOST)")
     ap.add_argument("--port", type=int, default=int(env("LOLROMS_PORT", "8484")), help="(env LOLROMS_PORT)")
-    ap.add_argument("--site", default=env("LOLROMS_SITE", "https://lolroms.com/"), help=argparse.SUPPRESS)
     ap.add_argument("--password", default=env("LOLROMS_PASSWORD"),
                     help="ask for this password in the browser (env LOLROMS_PASSWORD)")
     ap.add_argument("--lock-data", action="store_true", default=env("LOLROMS_DATA_LOCKED", "0") == "1",
@@ -103,7 +102,7 @@ def main(argv=None) -> int:
         restart["wanted"] = True
         server.should_exit = True
 
-    app = create_app(lambda: Engine(config_dir, data_dir, args.site, data_locked=args.lock_data),
+    app = create_app(lambda: Engine(config_dir, data_dir, data_locked=args.lock_data),
                      password=args.password, on_restart=on_restart, on_shutdown=on_shutdown)
     shown = "localhost" if args.host in ("0.0.0.0", "127.0.0.1", "::") else args.host
     url = f"http://{shown}:{args.port}/"

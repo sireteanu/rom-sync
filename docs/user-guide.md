@@ -111,11 +111,6 @@ checking your files. Every ticked folder is still re-read in full at least once 
 the list doesn't reach back to your last sync. The log says which it did. To always re-read
 everything, untick "… only the ones the site's list of recent changes names" in Settings.
 
-**When the site renames a folder** (in October 2026 it dropped the date from every folder name),
-Rom Sync notices at the next scan or sync: your ticks and Saved as move to the new name, and files
-it already downloaded are moved into the new folder instead of being downloaded again. Run a sync
-before using Clean up after such a change, so files still in an old folder are moved first.
-
 **When the site gives a folder a different name** (in November 2026, for example,
 *Nintendo/Super Famicom* became *Nintendo/Super Nintendo Entertainment System*, *Audio [FLAC]*
 became *FLAC* and *fixdats* moved into *DATs*), Rom Sync can't tell it apart from a folder that was
@@ -123,11 +118,6 @@ removed. After a scan the log names every ticked folder that isn't on the site a
 one, tick the new folder and give it the same **Saved as** place as the old one: its files are then
 recognised and nothing is downloaded again. Until you do, Clean up lists those files under
 **No longer on the site** - untick them there instead of deleting them.
-
-Many folders on lolroms carried the date of their set, like *Archimedes (20231029-220453)*. Hover over
-the row and click **−date** to save it as just *Archimedes*. When the site later moves the folder to a
-newer date, your ticks and where you save it go along with it, and only new or changed files are
-downloaded.
 
 Files you already downloaded aren't moved when you change where a folder goes: move them yourself
 before the next sync (Rom Sync recognises them by size), or let the sync download them again and remove
@@ -233,7 +223,6 @@ Open the menu (☰, top right) and choose **Settings**.
 | Full site scan every … days | Picks up new folders (used with the automatic sync) |
 | Re-read the ticked folders before each sync | Recommended; catches files the site changed |
 | Continue an unfinished sync when the app starts again | After a restart, crash or reboot |
-| Ask the server about every file I already have | Exact but slow (one request per file); rarely needed |
 
 ## 8. Keep it up to date automatically
 
@@ -255,9 +244,7 @@ themselves; new folders arrive too if their parent folder is ticked.
 
 Showing your games in RomM is done by [ROM Mapper](https://github.com/sireteanu/rom-mapper), a
 separate app (Rom Sync's RomM Mapper moved there in version 1.3.5). It reads Rom Sync's download
-folder from disk, so the two work side by side. To keep the choices you made in Rom Sync's RomM
-Mapper, copy `romm-mapper.json` from Rom Sync's config folder into ROM Mapper's config folder.
-The platform links Rom Sync made stay in place.
+folder from disk, so the two work side by side.
 
 ## 11. Troubleshooting
 

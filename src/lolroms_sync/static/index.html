@@ -165,7 +165,6 @@
     <label class="check"><input type="checkbox" name="refresh_before_sync"> Re-read the ticked folders' listings before each sync</label>
     <label class="check"><input type="checkbox" name="use_feed"> &hellip; only the ones the site's list of recent changes names (each still re-read in full once a day)</label>
     <label class="check"><input type="checkbox" name="resume_interrupted"> Continue an unfinished sync when the app starts again (after a restart, crash or reboot)</label>
-    <label class="check"><input type="checkbox" name="check_remote"> Ask the server about every file I already have (exact, but one request per file)</label>
     <p id="settings-error" class="error" hidden></p>
     <div class="dlg-foot"><button class="btn ghost" value="cancel">Cancel</button><button class="btn primary" id="settings-save" value="save">Save settings</button></div>
   </form>
@@ -216,7 +215,7 @@
       <button class="twisty" aria-label="Expand"></button>
       <input type="checkbox" class="tick">
       <span class="name"></span>
-      <span class="c-as"><input class="as" list="romm-list" spellcheck="false" autocomplete="off"><span class="romm-tag" hidden></span><button class="nodate" type="button" title="Save it without the date" aria-label="Remove the date from the name" hidden>&minus;date</button></span>
+      <span class="c-as"><input class="as" list="romm-list" spellcheck="false" autocomplete="off"><span class="romm-tag" hidden></span></span>
       <span class="c-num files"></span>
       <span class="c-num size"></span>
       <span class="c-date date"></span>

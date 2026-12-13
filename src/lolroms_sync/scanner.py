@@ -13,8 +13,7 @@ import random
 import re
 import time
 from typing import Optional
-from urllib.parse import parse_qsl, quote, unquote, urlsplit
-from urllib.robotparser import RobotFileParser
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -32,13 +31,8 @@ log = logging.getLogger("dircrawl")
 
 
 def dir_of(url: str) -> str:
-    """The site folder a listing URL shows: https://lolroms.com/Atari/5200 -> "Atari/5200".
-    Old ?dir= links are understood too (catalogs from before November 2026)."""
-    p = urlsplit(url)
-    for k, v in parse_qsl(p.query, keep_blank_values=True):
-        if k.lower() == "dir":
-            return v.strip("/")
-    return unquote(p.path).strip("/")
+    """The site folder a listing URL shows: https://lolroms.com/Atari/5200 -> "Atari/5200"."""
+    return unquote(urlsplit(url).path).strip("/")
 
 
 def site_path(path: str) -> str:
@@ -57,7 +51,7 @@ def shown_dir(body: bytes) -> Optional[str]:
     """The folder a listing page shows, from its breadcrumb ("" = the root listing, which has
     none); None if the page isn't a listing at all.
 
-    lolroms answers a folder it doesn't have (an old name, an old ?dir= link) with its root listing
+    lolroms answers a folder it doesn't have (an old name) with its root listing
     and no error, so a page must be checked against the folder that was asked for."""
     m = _CRUMBS.search(body)
     if m is None:
@@ -137,7 +131,7 @@ class PathRules(UrlRules):
 class Scanner:
     def __init__(self, catalog: Catalog, base_url: str, client: httpx.AsyncClient, *,
                  workers: int = 8, delay: float = 0.1, retries: int = 2, timeout: float = 15.0,
-                 user_agent: str = "", robots: Optional[RobotFileParser] = None, folder_map=None,
+                 folder_map=None,
                  site_wait: float = 1800.0, check_every: float = 30.0):
         self.catalog = catalog
         # the site not answering at all: wait up to site_wait seconds for it (0 = don't), asking
@@ -156,8 +150,6 @@ class Scanner:
         self.delay = delay
         self.retries = retries
         self.timeout = timeout
-        self.user_agent = user_agent
-        self.robots = robots
         self.stopping = False
         # progress
         self.root = ""
@@ -271,9 +263,7 @@ class Scanner:
         self.started = time.monotonic()
         start = url_for(self.base, root)
         # .path: the breadcrumb (Home / Nintendo / DS), links upwards
-        cfg = Config(start_url=start, keep_params=frozenset(), workers=self.workers,
-                     delay=self.delay, user_agent=self.user_agent,
-                     ignore_classes=DEFAULT_IGNORE_CLASSES | {"path"})
+        cfg = Config(start_url=start, ignore_classes=DEFAULT_IGNORE_CLASSES | {"path"})
         rules = PathRules(cfg, root)
         extractor = LinkExtractor(cfg, rules)
         self.lim = Limiter(self.workers, self.delay, True, 4.0)
@@ -287,8 +277,6 @@ class Scanner:
         async def process(url: str):
             path = dir_of(url)
             self.current = path
-            if self.robots is not None and not self.robots.can_fetch(self.user_agent, url):
-                return
             try:
                 final, body = await self._fetch(url)
             except FetchError as e:
@@ -321,7 +309,7 @@ class Scanner:
             shown = shown_dir(body)
             if shown is not None and shown.casefold() != path.casefold():
                 # the site showed another folder instead (it no longer has this one): treat it as
-                # gone, so its files aren't dropped as "removed" and a renamed folder is looked for
+                # gone, so its files aren't dropped as "removed"
                 self.catalog.page_failed(path, "not on the site any more")
                 log.info("%s isn't on the site any more (it shows %s instead)", path or "the site root",
                          shown or "the site root")
@@ -375,16 +363,12 @@ class Scanner:
             await asyncio.gather(*tasks, return_exceptions=True)
             self.catalog.commit()
         status = "stopped" if self.stopping else "site down" if self.gave_up else "done"
-        removed, renamed = (0, 0), {}
+        removed = (0, 0)
         if status == "done":
             removed = self.catalog.prune(scan_id, root)
-            renamed = self.catalog.follow_renames()
-            for old, new in renamed.items():
-                log.info("The site renamed %s to %s - your ticks moved along", old, new.rsplit("/", 1)[-1])
         self.catalog.finish_scan(scan_id, self.pages, self.files, status)
         summary = {"root": root, "pages": self.pages, "files": self.files, "errors": self.errors,
-                   "removed_files": removed[0], "removed_dirs": removed[1], "status": status,
-                   "renamed": renamed}
+                   "removed_files": removed[0], "removed_dirs": removed[1], "status": status}
         log.info("Listing scan %s: %d pages, %d files%s%s", status, self.pages, self.files,
                  f", {self.errors} pages failed" if self.errors else "",
                  f", {removed[0]} files / {removed[1]} folders no longer on the site" if any(removed) else "")

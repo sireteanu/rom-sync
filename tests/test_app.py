@@ -89,7 +89,7 @@ def test_folder_files_listing(site, app_factory):
     data = c.get("/api/files", params={"path": "Atari/2600"}).json()
     assert data["total"] == 3
     assert {f["date"] for f in data["files"]} == {"2025-11-17"}
-    assert not any(f["size"] for f in data["files"])          # lolroms shows no sizes any more
+    assert all(f["size"] for f in data["files"])              # lolroms lists sizes (December 2026)
 
 
 def test_settings_validate_and_persist(site, app_factory):
@@ -147,7 +147,7 @@ def test_ticking_every_subfolder_ticks_the_parent(site, app_factory):
 
 
 def test_sync_reports_its_total_size_and_what_is_left(site_factory, app_factory):
-    site = site_factory("sizes")                       # needs the sizes the site used to list
+    site = site_factory()
     c = app_factory(site)
     scan(c)
     select(c, "Atari/5200")
@@ -258,26 +258,6 @@ def test_files_in_a_folder_without_its_subfolders(site, app_factory):
     assert "Atari/800/Star Raiders.7z" in got
     assert not any(p.startswith("Atari/800/Flux/") for p in got)
     assert c.post("/api/select", json={"path": "Nope/.", "include": True}).status_code == 404
-
-
-def test_romm_mapper_is_gone_but_its_choices_are_kept_for_copying(site, app_factory, tmp_path):
-    """1.3.5: the RomM Mapper moved to ROM Mapper. Choices saved in the catalog end up in
-    <config>/romm-mapper.json (if that file is missing) so they can be copied over."""
-    from lolroms_sync.catalog import Catalog
-    cfg = tmp_path / "config"
-    cfg.mkdir()
-    cat = Catalog(str(cfg / "catalog.db"))
-    # what a catalog from an older version holds (the "romm" setting is no longer a known one)
-    cat.db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
-                   ("romm", '{"map": {"Atari/2600": "exclude"}, "layout": "folders"}'))
-    cat.db.commit()
-    cat.close()
-    c = app_factory(site)
-    import json
-    assert json.loads((cfg / "romm-mapper.json").read_text())["map"] == {"Atari/2600": "exclude"}
-    assert c.get("/api/romm").status_code in (404, 405)
-    page = c.get("/").text
-    assert "RomM Mapper" not in page and "btn-romm" not in page     # the mapper's UI is gone
 
 
 def test_replies_are_compressed_and_a_hidden_page_stops_asking(site, app_factory):

@@ -192,9 +192,9 @@ def create_app(engine_factory, password: Optional[str] = None, on_restart=None, 
         except (ValueError, Exception) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
-    async def _place(body: dict, kids: bool):
+    async def _place(body: dict):
         try:
-            return eng().set_place(body.get("path") or "", body.get("place"), kids=kids)
+            return eng().set_place(body.get("path") or "", body.get("place"))
         except RuntimeError:
             return JSONResponse({"error": "Wait until the scan or sync has finished, then try again."},
                                 status_code=409)
@@ -203,7 +203,7 @@ def create_app(engine_factory, password: Optional[str] = None, on_restart=None, 
 
     @app.post("/api/folder-place")
     async def folder_place(body: dict = Body(...)):
-        return await _place(body, kids=False)
+        return await _place(body)
 
     @app.get("/api/history")
     async def history():

@@ -2,7 +2,7 @@
 
 `Downloader.plan()` decides what a listed file needs (see sync.plan); files that need nothing are
 handled right there without a request. `Downloader.download()` fetches the rest: .part files,
-Range/If-Range resume, conditional GET, HTML-instead-of-file detection, archive header check,
+Range/If-Range resume, HTML-instead-of-file detection, archive header check,
 disk-space guard, site date on the saved file, and feedback to the DownloadGate.
 Results are reported through callbacks so each front end can keep its own bookkeeping.
 """
@@ -22,13 +22,12 @@ import httpx
 from .config import Config
 from .constants import CHUNK, MAGIC, RETRY_STATUSES, THROTTLE_STATUSES
 from .limits import DownloadGate, RateLimit, _retry_after, _total_from_headers
-from .sync import (ADOPT, CHECK, FETCH_ACTIONS, MEASURE, NEW, RESUME, UPDATE, FileInfo, Manifest, http_date,
-                   http_date_epoch, plan, stamp_file)
+from .sync import ADOPT, FETCH_ACTIONS, NEW, RESUME, UPDATE, FileInfo, Manifest, plan, stamp_file
 from .util import DiskFull, FetchError, fmt_bytes, fs_path
 
 log = logging.getLogger("dircrawl")
 
-DONE_WORD = {NEW: "new", UPDATE: "updated", RESUME: "resumed", CHECK: "updated", MEASURE: "updated"}
+DONE_WORD = {NEW: "new", UPDATE: "updated", RESUME: "resumed"}
 DONE, QUEUED = "done", "queued"     # download() results (or a float: retry after that many seconds)
 MAX_THROTTLE_RETRIES = 20          # push-back from the server doesn't use up a file's normal retries
 SITE_TRIES = 3                     # failed tries caused by the site before checking whether it's down
@@ -45,7 +44,6 @@ class Downloader:
     def __init__(self, cfg: Config, client: httpx.AsyncClient, manifest: Manifest,
                  gate: Optional[DownloadGate], *, root: Optional[str] = None,
                  bucket: Optional[RateLimit] = None,
-                 allowed: Optional[Callable[[str], bool]] = None,
                  on_done: Optional[DoneCallback] = None, on_failed: Optional[FailCallback] = None,
                  on_throttle: Optional[Callable[[str], None]] = None,
                  pending: Optional[Callable[[], int]] = None):
@@ -55,7 +53,6 @@ class Downloader:
         self.gate = gate
         self.root = root or cfg.download_dir
         self.bucket = bucket
-        self.allowed = allowed or (lambda url: True)
         self.on_done = on_done or (lambda *a: None)
         self.on_failed = on_failed or (lambda *a: None)
         self.on_throttle = on_throttle or (lambda why: None)
@@ -148,8 +145,7 @@ class Downloader:
         except FileNotFoundError:
             st = None
         rec = self.manifest.get(rel)
-        action, reason = plan(dest, rec, info, check_remote=self.cfg.check_remote,
-                              overwrite=self.cfg.overwrite, st=st)
+        action, reason = plan(dest, rec, info, overwrite=self.cfg.overwrite, st=st)
         if action in FETCH_ACTIONS:
             return action, reason
         size = st.st_size
@@ -179,44 +175,11 @@ class Downloader:
         log.warning("download failed: %s (%s)", rel, err)
         self.on_failed(url, rel, err)
 
-    def _record_unchanged(self, rel, url, dest, info, lm, etag):
-        if self.manifest.get(rel) is None:
-            self.manifest.done(rel, url, os.path.getsize(dest), lm, etag, info)
-        else:
-            self.manifest.seen_unchanged(rel, info)
-
     async def _pushback(self, why: str):
         self.on_throttle(why)
         if self.gate:
             await self.gate.throttled(why)
 
-    async def _measure(self, url, rel, dest, info) -> Optional[str]:
-        """A file that was already in the folder, with no size in the listing: compare it with the
-        size the site gives for it (HEAD, nothing downloaded). Same size -> counted as synced
-        (returns None); shorter -> RESUME; different -> UPDATE. When the site gives no usable size,
-        it's counted as synced as before (its date already matched the listing)."""
-        local = os.path.getsize(dest)
-        total = None
-        try:
-            r = await self.client.head(url)
-            if r.status_code == 200 and "text/html" not in r.headers.get("content-type", "").lower():
-                total = _total_from_headers(r.headers, 200, 0)
-        except httpx.HTTPError as e:
-            log.debug("couldn't ask the site for the size of %s: %s", rel, e)
-        if total is None or total == local:
-            self.manifest.done(rel, url, local if total is None else total, None, None, info)
-            self._set_mode(dest)
-            self._done(url, rel, "already in folder", local)
-            return None
-        if local < total:
-            log.info("%s is in the folder but incomplete (%s of %s) - resuming it", rel,
-                     fmt_bytes(local), fmt_bytes(total))
-            return RESUME
-        log.info("%s is in the folder but its size differs from the site's (%s, the site has %s) - "
-                 "downloading it again", rel, fmt_bytes(local), fmt_bytes(total))
-        return UPDATE
-
-    # ---- the download ----
     async def download(self, url: str, rel: str, info: FileInfo, action: str, reason: str = ""):
         """Fetch one file. Returns:
           DONE     it ended (downloaded, up to date or failed)
@@ -270,9 +233,6 @@ class Downloader:
 
     async def _download(self, url, rel, info, action, reason):
         cfg, man = self.cfg, self.manifest
-        if not self.allowed(url):
-            self._failed(url, rel, "robots.txt disallows it")
-            return DONE
         dest = self.dest_of(rel)
         part = dest + ".part"
         self._make_dirs(os.path.dirname(dest))
@@ -280,12 +240,6 @@ class Downloader:
             os.replace(dest, part)                         # continue a truncated file
         if action == UPDATE and os.path.exists(part) and cfg.overwrite and url not in self.retry_state:
             os.remove(part)
-        if action == MEASURE:
-            action = await self._measure(url, rel, dest, info)
-            if action is None:
-                return DONE
-            if action == RESUME and not os.path.exists(part):
-                os.replace(dest, part)
         log.debug("%s: %s (%s)", action, rel, reason)
         ext = os.path.splitext(rel)[1].lower()
         rec = man.get(rel)
@@ -302,26 +256,16 @@ class Downloader:
             pause, pushback, slow_down, got, total = None, False, False, 0, None
             site_trouble = False                            # failed because of the site, not the file
             have = os.path.getsize(part) if os.path.exists(part) else 0
-            conditional = action == CHECK and have == 0 and os.path.exists(dest)
             headers = {}
             if have:
                 headers["Range"] = f"bytes={have}-"
                 if rec and rec.part_validator:
                     headers["If-Range"] = rec.part_validator   # restart if the file changed meanwhile
-            elif conditional:
-                if rec and rec.etag:
-                    headers["If-None-Match"] = rec.etag
-                headers["If-Modified-Since"] = (rec.last_modified if rec and rec.last_modified
-                                                else http_date(os.stat(dest).st_mtime))
             t0 = time.monotonic()
             try:
                 async with self.client.stream("GET", url, headers=headers) as r:
                     status = r.status_code
                     lm, etag = r.headers.get("last-modified"), r.headers.get("etag")
-                    if status == 304 and conditional:
-                        self._record_unchanged(rel, url, dest, info, lm or (rec and rec.last_modified), etag)
-                        self._done(url, rel, "up to date", os.path.getsize(dest))
-                        return DONE
                     if status == 416 and have:              # the .part is already complete
                         os.replace(part, dest)
                         stamp_file(dest, info, lm)
@@ -367,16 +311,6 @@ class Downloader:
                         err = f"server sent a web page instead of the file{hint}"
                         raise FetchError(err)
                     total = _total_from_headers(r.headers, status, 0 if status == 200 else have)
-                    if conditional and status == 200:
-                        # server ignored the conditional request - compare what it says
-                        local = os.path.getsize(dest)
-                        same_lm = lm and ((rec and rec.last_modified == lm) or
-                                          (http_date_epoch(lm) or 0) <= os.stat(dest).st_mtime + 1)
-                        same_tag = etag and rec and rec.etag == etag
-                        if total == local and (same_lm or same_tag):
-                            self._record_unchanged(rel, url, dest, info, lm, etag)
-                            self._done(url, rel, "up to date", local)
-                            return DONE
                     if status == 200:
                         have = 0                            # fresh start (or server ignored Range)
                         man.part_started(rel, url, etag or lm)

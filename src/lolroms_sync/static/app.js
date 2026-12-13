@@ -154,11 +154,7 @@ function makeNode(n, depth, showPath = false) {
 }
 
 /* "Saved as" column: the folder's full path in the download folder (/Apple/II). Type another path +
-   Enter (or leave the field) to save it there; empty = back to where it goes by default.
-   "-date" drops the set date from its name. */
-// the set's date at the end of a folder name: "Archimedes (20231029-220453)" or
-// "PC Engine CD & TurboGrafx CD (2026-10-14 05-51-53)"
-const SET_DATE = /\s*\((\d{8}-\d{6}|\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})\)$/;
+   Enter (or leave the field) to save it there; empty = back to where it goes by default. */
 /* RomM platforms ("Folder Name" from RomM's docs): offered while typing in Saved as, and named in a
    small badge when a folder's path starts with one */
 const rommNames = new Map();          // folder name -> platform name
@@ -200,7 +196,6 @@ function fillSavedAs(row, n) {
     + " (e.g. Sega 32X) to pick its folder, then add /Subfolder if you like."
     + "\nLeave it empty to put it back where it goes by default.";
   input.setAttribute("aria-label", `Where ${n.path} is saved`);
-  $(".nodate", row).hidden = !SET_DATE.test(input.value);
   updateRommTag(row);
 }
 function asFullPath(value) {
@@ -234,10 +229,6 @@ function wireSavedAs(el) {
   });
   input.addEventListener("blur", () => {
     if (!input.classList.contains("saving") && asFullPath(input.value) !== input.dataset.orig) saveName(el, input, input.value);
-  });
-  $(".nodate", row).addEventListener("click", (e) => {
-    e.stopPropagation();
-    saveName(el, input, input.dataset.orig.replace(SET_DATE, ""));
   });
 }
 
@@ -699,7 +690,6 @@ $("#btn-settings").addEventListener("click", async () => {
   form.full_scan_every_days.value = s.full_scan_every_days;
   form.refresh_before_sync.checked = !!s.refresh_before_sync;
   form.use_feed.checked = s.use_feed !== false;
-  form.check_remote.checked = !!s.check_remote;
   form.outage_wait_hours.value = s.outage_wait_hours ?? 12;
   form.scan_wait_minutes.value = s.scan_wait_minutes ?? 30;
   form.resume_interrupted.checked = s.resume_interrupted !== false;
@@ -721,7 +711,6 @@ $("#settings-save").addEventListener("click", async (e) => {
     full_scan_every_days: form.full_scan_every_days.value || 0,
     refresh_before_sync: form.refresh_before_sync.checked,
     use_feed: form.use_feed.checked,
-    check_remote: form.check_remote.checked,
     outage_wait_hours: form.outage_wait_hours.value || 0,
     scan_wait_minutes: form.scan_wait_minutes.value || 0,
     resume_interrupted: form.resume_interrupted.checked,

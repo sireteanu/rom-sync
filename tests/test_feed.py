@@ -97,13 +97,13 @@ def test_without_a_list_or_when_turned_off_everything_is_read(site_factory, app_
 def test_parse_feed_and_plan():
     from lolroms_sync import feed
     body = (b'<?xml version="1.0"?><rss><channel><lastBuildDate>Fri, 30 Oct 2026 18:48:56 GMT</lastBuildDate>'
-            b'<item><link>https://lolroms.com/?file=Nintendo%2FNintendo+64%2FHacks+%5bX%5d%2FHalo.7z</link>'
+            b'<item><link>https://lolroms.com/Nintendo/Nintendo%2064/Hacks%20%5bX%5d/Halo.7z</link>'
             b'<pubDate>Fri, 30 Oct 2026 11:57:27 GMT</pubDate></item>'
-            b'<item><link>https://lolroms.com/?file=Commodore%2F64%2FBis.7z</link>'
+            b'<item><link>https://lolroms.com/Commodore/64/Bis.7z</link>'
             b'<pubDate>Thu, 29 Oct 2026 22:47:19 GMT</pubDate></item></channel></rss>')
     items, built = feed.parse_feed(body)
     assert [d for d, _ in items] == ["Nintendo/Nintendo 64/Hacks [X]", "Commodore/64"]
-    # the feed's links since November 2026: plain paths, spaces encoded, ( ) , left as they are
+    # spaces encoded, ( ) , left as they are
     new = feed.parse_feed(
         b'<?xml version="1.0"?><rss><channel><item><title>Neon Karate 1985 (World) (En,Fr)</title>'
         b'<link>https://lolroms.com/SEGA/Mega%20Drive%20-%20Genesis/Neon%20Karate%201985%20(World)%20(En,Fr).7z</link>'

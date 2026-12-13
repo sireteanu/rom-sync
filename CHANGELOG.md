@@ -5,6 +5,23 @@ release. Newest first.
 
 ## [Unreleased]
 
+## [1.4.15] - 2026-12-13
+
+### Changed
+- **Rom Sync is now for lolroms.com only, and much of its old code is gone** (about 1,000 lines).
+  It always identifies itself as the site's own bulk downloader and no longer reads robots.txt,
+  just like that downloader. Unlike the site's `bulk_download.py`, it still reads every subfolder
+  of a ticked folder.
+- **Upgrades from versions before 1.4.14 are no longer handled.** Catalogs with the site's old
+  `?dir=` links, the old Folder map and "where its subfolders go" settings, and the RomM Mapper's
+  `romm-mapper.json` are no longer converted. If you're updating from an older version, start with
+  a new config folder and scan again.
+- **Folders renamed to a newer set date are no longer followed**, and the **−date** button in Saved
+  as is gone: lolroms stopped dating folder names in October 2026.
+- **"Ask the server about every file I already have" is gone**, along with the checks for sites
+  that list no dates (lolroms always lists dates and sizes) and the size lookup for files copied in
+  by hand while lolroms hid sizes. Files copied in by hand are compared with the listing's size.
+
 ## [1.4.14] - 2026-12-13
 
 ### Fixed

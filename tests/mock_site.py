@@ -1,28 +1,25 @@
 """In-process mock of a lolroms-style directory-listing site, for tests.
 
-Structure mirrors the real site (checked in a browser, November 2026):
+Structure mirrors the real site (checked in a browser, December 2026):
   /Atari/5200                     listing page: <nav> header bar, .path breadcrumb, .sortbar
-                                  (?sort=name), and div rows: name link + date ("2025-11-17")
-  /Atari/5200/Game%20%28USA%29.7z file download: Range, If-Range, Last-Modified/ETag, 304
-  anything else (an old ?dir= link, a folder the site doesn't have): the root listing, 200
+                                  (?sort=name), and div rows: name link + "date • size"
+                                  ("2025-11-17 • 3.54 KB")
+  /Atari/5200/Game%20%28USA%29.7z file download: Range, If-Range, Last-Modified/ETag
+  a folder the site doesn't have: the root listing, 200
+  /robots.txt                     Disallow: / for everyone
+  /bulk_download.py               the site's own downloader (its User-Agent and X-LoLRoms-Token)
+Listing pages answer Cloudflare's block page (403) unless the request carries the identity the
+site accepts (`agent`, `token`; the script shows `script_agent` / `script_token` if set).
 
 Modes (combine with commas):
   throttle    every 4th listing request answers 429 + Retry-After: 1
   drop        the first two downloads of Big.7z are cut off mid-transfer
   slowfile    Big.7z is streamed slowly (for Ctrl+C / progress tests)
   limitfile   adds Atari/5200/Limited.7z, which always answers with an HTML "limit" page
-  nometa      listing rows show no date (like a plain index page)
-  sizes       listing rows also show the size, as lolroms did until November 2026
-              ("2025-11-17 \u2022 3.54 KB")
-  tables      render listings as an HTML table (name | date | size) instead of lolroms' div rows
   bulk        adds Atari/Bulk with 60 slow-ish files (for parallel-download tests)
   brokenfile  adds Atari/5200/Broken.7z, which always answers 502 (the site itself is fine)
-  dated       adds Acorn/Archimedes (20231029-220453), a folder named after its set's date like
-              many real lolroms folders, and a top-level one, Watara - Supervision (20250625-093232)
   feed        serves /rss.xml like lolroms: the `feed_cap` most recently changed files, newest
               first (modify() and add_file() add entries; it starts with old entries elsewhere)
-  fallback    no effect any more: a folder the site doesn't have always answers 200 with the
-              root listing, like lolroms since November 2026
 Attributes you can change while a test runs:
   max_conc    downloads allowed at once; more get 503 + Retry-After: 1 (None = unlimited)
   daily_limit after this many completed downloads every file answers with an HTML limit page
@@ -38,7 +35,7 @@ import socket
 import threading
 import time
 import urllib.parse as up
-from email.utils import formatdate, parsedate_to_datetime
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_TREE = {
@@ -101,13 +98,6 @@ class MockSite:
         if "brokenfile" in self.modes:
             self.files["Atari/5200"].append("Broken.7z")
         self.top = list(TOP)
-        if "dated" in self.modes:
-            self.tree["Acorn"].append("Archimedes (20231029-220453)")
-            self.tree["Acorn/Archimedes (20231029-220453)"] = []
-            self.files["Acorn/Archimedes (20231029-220453)"] = ["Zarch.7z"]
-            self.top.append("Watara - Supervision (20250625-093232)")
-            self.tree["Watara - Supervision (20250625-093232)"] = []
-            self.files["Watara - Supervision (20250625-093232)"] = ["Alien.7z"]
         if "bulk" in self.modes:
             self.tree["Atari"].append("Bulk")
             self.tree["Atari/Bulk"] = []
@@ -120,10 +110,9 @@ class MockSite:
         self.daily_limit = None
         self.down = None
         self.down_after = None
-        # mode "gated" (lolroms since December 2026): robots.txt says Disallow: /, and listing pages
-        # answer Cloudflare's block page (403) unless the request identifies itself like the site's
-        # bulk_download.py. script_agent/script_token are what that script shows (they can differ
-        # from what the site accepts, to test a stale or changed script).
+        # lolroms since December 2026: listing pages answer Cloudflare's block page (403) unless the
+        # request identifies itself like the site's bulk_download.py. script_agent/script_token are
+        # what that script shows (they can differ from what the site accepts: a stale script).
         self.agent = "LoLROMs Downloader/1.0"
         self.token = "TransparentBanana"
         self.script_agent = None
@@ -177,14 +166,12 @@ class MockSite:
                     return self._send(site.down, b"<html><head><title>Connection timed out</title></head>"
                                                  b"<body>The web server is not responding.</body></html>")
                 if u.path == "/robots.txt":
-                    if "gated" in site.modes:
-                        return self._send(200, b"User-agent: *\r\nDisallow: /", "text/plain")
-                    return self._send(404, b"")
+                    return self._send(200, b"User-agent: *\r\nDisallow: /", "text/plain")
                 if u.path == "/bulk_download.py":
                     if site.script_status != 200:
                         return self._send(site.script_status, BLOCK_PAGE)
                     return self._send(200, site.script().encode(), "text/plain; charset=utf-8")
-                if "gated" in site.modes and not is_file and not site.lets_in(self.headers):
+                if not is_file and not site.lets_in(self.headers):
                     return self._send(403, BLOCK_PAGE)
                 if u.path == "/rss.xml":
                     if "feed" not in site.modes:
@@ -198,7 +185,7 @@ class MockSite:
                     return self._send(429, b"slow down", extra=[("Retry-After", "1")])
                 if path in site.tree or path in site.files or path in HEADER_DIRS:
                     return self._send(200, site.listing(path).encode())
-                # lolroms answers anything else (old ?dir= links, folders it doesn't have) with
+                # lolroms answers anything else (folders it doesn't have) with
                 # its root listing
                 return self._send(200, site.listing("").encode())
 
@@ -251,13 +238,6 @@ class MockSite:
                 data = site.content(f)
                 lm, etag = site.last_modified(f), site.etag(f)
                 validators = [("Last-Modified", lm), ("ETag", etag)]
-                ims, inm = self.headers.get("If-Modified-Since"), self.headers.get("If-None-Match")
-                if inm is not None or ims is not None:
-                    unchanged = (inm == etag) if inm is not None else (
-                        parsedate_to_datetime(ims).timestamp() >= parsedate_to_datetime(lm).timestamp())
-                    if unchanged:
-                        self._head(304, "application/x-7z-compressed", 0, validators)
-                        return
                 start = 0
                 rng = self.headers.get("Range")
                 if_range = self.headers.get("If-Range")
@@ -374,34 +354,24 @@ class MockSite:
         return {f"{d}/{f}" if d else f for d, fs in self.files.items() for f in fs}
 
     def listing(self, d: str) -> str:
-        """lolroms' real markup (checked against the live site, November 2026):
+        """lolroms' real markup (checked against the live site, December 2026):
         <div class="path"><a href="/">Home</a> / <a href="/Nintendo">Nintendo</a> / ...</div>
         <div class="sortbar"><a href="?sort=name" class="active">Name</a>...</div>
         <div class="list"><div class="row"><a href="/Nintendo/Virtual%20Boy/T-En">T-En</a></div>
         <div class="row"><a href="/Nintendo/Virtual%20Boy/3-D%20Tetris%20%28USA%29.7z">3-D Tetris
-        (USA)</a><span class="file-meta">2025-11-24</span></div>...</div>
-        The root page has no breadcrumb and no sort bar. Mode "tables" renders the rows as an HTML
-        table instead; mode "sizes" adds the size to the date like lolroms did until November 2026."""
-        meta = "nometa" not in self.modes
-        tables = "tables" in self.modes
+        (USA)</a><span class="file-meta">2025-11-24 \u2022 3.54 KB</span></div>...</div>
+        The root page has no breadcrumb and no sort bar."""
         rows = ""
         for k in (self.top if d == "" else self.tree.get(d, [])):
             href = "/" + _q(d + "/" + k if d else k)
-            rows += (f'<tr><td><a href="{href}">{k}</a></td><td></td><td></td></tr>' if tables
-                     else f'<div class="row"><a href="{href}">{k}</a></div>')
+            rows += f'<div class="row"><a href="{href}">{k}</a></div>'
         for f in self.files.get(d, []):
             path = f"{d}/{f}" if d else f
             date, size = self._version(path)[1], human_size(len(self.content(path)))
-            text = date + (f" \u2022 {size}" if "sizes" in self.modes else "")
             name = f.rsplit(".", 1)[0]
-            if tables:
-                cells = (f"<td>{date}</td><td>{size if 'sizes' in self.modes else ''}</td>") if meta else ""
-                rows += f'<tr><td><a href="/{_q(path)}">{name}</a></td>{cells}</tr>'
-            else:
-                info = f'<span class="file-meta">{text}</span>' if meta else ""
-                rows += f'<div class="row"><a href="/{_q(path)}">{name}</a>{info}</div>'
-        body = (f"<table><tr><th>Name</th><th>Date</th><th>Size</th></tr>{rows}</table>" if tables
-                else f'<div class="list">{rows}</div>')
+            rows += (f'<div class="row"><a href="/{_q(path)}">{name}</a>'
+                     f'<span class="file-meta">{date} \u2022 {size}</span></div>')
+        body = f'<div class="list">{rows}</div>'
         crumbs = sortbar = ""
         if d:
             parts = d.split("/")

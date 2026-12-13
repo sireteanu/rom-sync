@@ -1,6 +1,6 @@
 # Rom Sync (lolroms-sync)
 
-Web app for keeping local copies of lolroms.com folders in sync. `lolroms_sync` scans the whole
+Web app for keeping local copies of lolroms.com folders in sync (lolroms.com only - no other sites). `lolroms_sync` scans the whole
 site into a catalog, shows a folder tree with tri-state ticks, syncs the ticked folders, cleans up
 files that aren't part of the sync (the RomM Mapper moved to sireteanu/rom-mapper in 1.3.5). `lolroms_sync.core` is the sync
 engine (forked from lolroms-downloader v3.2; its command-line tool was removed in 1.3.0).
@@ -70,22 +70,17 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
 - **Saved as** (tree column, full paths; setting `folder_places`; `/api/folder-place`; `folder_map.py`)
   is the *only* place to decide where folders go - the owner wants everything in the main interface,
   no rules dialog, no subfolders button (removed in 1.4.6), no text file. Keep it fast: the owner
-  renames almost every folder, mostly to RomM platform folders (Enter / blur saves, "−date",
-  RomM suggestions). Saving, and every start, runs `Catalog.remap(engine.rel_of)`.
-- **Missing folders**: lolroms answers a folder it doesn't have (and any old `?dir=` link) with its
-  root listing (200). Always check a listing with `scanner.shown_dir()` (the breadcrumb) before trusting it, and never let `Catalog.prune()`
-  trust a folder that was only linked in a scan. Renamed folders: ticks and Saved as follow
-  (`follow_renames`), files on disk follow (`renamed.py`) - never re-download what only moved.
+  renames almost every folder, mostly to RomM platform folders (Enter / blur saves, RomM
+  suggestions). Saving, and every start, runs `Catalog.remap(engine.rel_of)`.
+- **Missing folders**: lolroms answers a folder it doesn't have with its root listing (200). Always
+  check a listing with `scanner.shown_dir()` (the breadcrumb) before trusting it, and never let
+  `Catalog.prune()` trust a folder that was only linked in a scan. A ticked folder the site no longer
+  has is named in the log after a scan (`Catalog.missing_ticks()`); nothing follows it automatically.
 - **Feed shortcut** (`feed.py`): only ever a way to skip work. When in doubt (feed too short, missing,
   unparsable, folder not fully read for a day) re-read in full. Never let it decide that files are
   gone - deletions and renames come from real listings only.
 - **Ticks** must stay quick for many clicks in a row: never invalidate the tree on a tick, and keep
   app.js `select()` serialised with the `selEpoch` guard in `refreshVisible()`.
-- **Renamed folders**: lolroms renames dated folders when a newer set arrives. `Catalog.follow_renames()`
-  (after every finished scan) moves ticks from a vanished folder to its same-stem sibling
-  (`catalog.SET_DATE`/`set_stem`); `Engine._scan` re-reads only the parent of a ticked dated folder
-  it couldn't read (`recurse=False`), then refreshes the new folder; Saved as settings follow.
-  Never rename folders on disk automatically.
 - **Change history** (`changes` table, `Catalog.add_change`): a sync records new/updated/resumed/failed
   per file (job = the sync's start time), Clean up records deleted; pruned after 365 days. Activity
   counters open `/api/sync/files?kind=`, the header's Activity log uses `/api/changes/days` + `?day=`.
@@ -116,9 +111,7 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
 - **Startup**: a busy port that answers /api/health means Rom Sync already runs -> open it, exit 0.
   Logs also go to `<config>/rom-sync.log`. `run.py` pauses on errors (double-click on Windows)
   and re-launches itself with `.venv` when the current Python lacks the dependencies.
-- **RomM**: the RomM Mapper moved to sireteanu/rom-mapper (1.3.5). `Engine._keep_romm_settings()`
-  writes the catalog's old `romm` setting to `<config>/romm-mapper.json` once (if missing) so users
-  can copy it; nothing else reads it. Don't bring back RomM *mapping* here (platform links, config.yml - that's ROM
+- **RomM**: the RomM Mapper moved to sireteanu/rom-mapper (1.3.5). Don't bring back RomM *mapping* here (platform links, config.yml - that's ROM
   Mapper's job). Allowed and wanted: RomM platform folder names as suggestions in Saved as
   (`static/romm-platforms.json`, refreshed with `scripts/update_romm_platforms.py`).
 - The display name is **Rom Sync**; package, module, image and folder names stay `lolroms-sync`.
@@ -127,20 +120,17 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
 
 ## How it works (keep these invariants)
 1. **File links are recognised from the URL alone and never fetched while scanning.**
-   Since November 2026 lolroms links are plain paths: folders `/Atari/5200`, files
-   `/Atari/5200/Game%20%28USA%29.7z` (before: `?dir=` / `?file=` query links, which the site now
-   answers with its root page; `Catalog.migrate_query_urls()` rewrites old catalogs at start).
-   `UrlRules.file_ext()` and the fast path in `LinkExtractor.extract()` check the path and query
-   values. Only a sync ever requests a file URL (and a HEAD for a file copied in by hand, see 5a). (Regression history: v2 treated these
+   lolroms links are plain paths (since November 2026): folders `/Atari/5200`, files
+   `/Atari/5200/Game%20%28USA%29.7z`. `UrlRules.file_ext()` and the fast path in
+   `LinkExtractor.extract()` check the path. Only a sync ever requests a file URL. (Regression history: v2 treated these
    as pages, fetched every file and collapsed them onto the site root, which caused a crawl loop.)
 2. **Scope**: only the start listing and its subfolders are read (`scanner.PathRules`). For
    `/Atari`, a URL is in scope if its path equals `Atari` or starts with `Atari/` (case-insensitive). The sidebar
    (all top-level dirs), the logo link to `/` and nav links are all out of scope or ignored.
-3. **Canonical URLs**: no query params are kept (`keep_params=frozenset()`), so `?sort=` variants
+3. **Canonical URLs**: no query string is kept (`UrlRules.canonical`), so `?sort=` variants
    dedupe to one request, and `PathRules.canonical()` writes every path in one spelling (each
    segment percent-encoded), so `/Pokéhacks` and `/Pok%C3%A9hacks` are one folder.
-4. **Ignored page regions**: `<nav>`, site-level `<header>`, role=navigation/banner, NAV_TOKENS
-   class/ids (`Config.ignore_nav`), and always `.sortbar` / `.back`; the scanner also skips
+4. **Ignored page regions**: `<nav>` and the classes `.sortbar` / `.back`; the scanner also skips
    `.path` (the breadcrumb, links upwards).
 5. **Downloads** go to `<folder>/<path from the file URL>` (folder segments go through the user's
    Saved as settings, `folder_map.py`, in `UrlRules.rel_path()`; file names never change; Clean up maps
@@ -149,19 +139,16 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
    complete; retries resume with `Range` + `If-Range`. A `text/html` response for a file is rejected,
    and archive headers are checked against `MAGIC`. The file's mtime is set to the site's date.
 5a. **Sync** (`sync.plan`): each listed file is compared with the disk and the manifest in the download
-   folder (what the listing showed when it was saved + Last-Modified/ETag). Real lolroms markup
-   (verified in a browser, Nov 2026; copies in `tests/fixtures/`): `<div class="row"><a
-   href="/Atari/5200/Name.7z">name</a><span class="file-meta">2025-11-17</span></div>` — **a date,
-   no size** in November 2026 (before and again since December 2026 `2026-09-09 • 16 KB`; MockSite
-   mode `sizes`; fixture `lolroms-folder-2026-12.html`). No size means:
-   an unchanged date = up to date, folder totals use the downloaded size, and a file in the folder
-   that isn't in the manifest gets MEASURE (one HEAD for `Content-Length`) before it's adopted. `LinkExtractor._row_info` reads that and table rows (`tests/mock_site.py` mode `tables`);
-   the link text is never used (names contain dates). lolroms sends **no Last-Modified or ETag**
-   for files, so the listing date is the only date: saved files get it at 12:00 local time.
-   new / missing -> download; `.part` or smaller than recorded -> resume; listing date or size differs
-   from the manifest -> re-download (UPDATE); unchanged -> SKIP with **no request**. Files not in the
-   manifest (put there by hand) are ADOPTED if their size fits the listing size, otherwise
-   resumed/updated. Sites without dates/sizes use conditional GET (If-None-Match/If-Modified-Since -> 304).
+   folder (what the listing showed when it was saved). Real lolroms markup (verified in a browser,
+   December 2026; copies in `tests/fixtures/`): `<div class="row"><a href="/Atari/5200/Name.7z">name</a>
+   <span class="file-meta">2026-09-09 • 16 KB</span></div>` (November 2026 showed the date only).
+   `LinkExtractor._row_info` reads the `.file-meta` of the link's row; the link text is never used
+   (names contain dates). lolroms sends **no Last-Modified or ETag** for files, so the listing date
+   is the only date: saved files get it at 12:00 local time (Last-Modified/ETag are still kept as the
+   `.part` validator for If-Range). new / missing -> download; `.part` or smaller than recorded ->
+   resume; listing date or size differs from the manifest -> re-download (UPDATE); unchanged -> SKIP
+   with **no request**. Files not in the manifest (put there by hand) are ADOPTED if their size fits
+   the listing size (or the listing shows none), otherwise resumed/updated.
 5b. **DownloadGate** (auto parallel downloads): ramps +1 while every slot is busy and files wait; on
    push-back (429/503, refused connection, HTML instead of file) sets ceiling = running-1; re-probes
    ceiling+1 every 2 min (`tuning["probe"]`); a level that worked before needs 2 push-backs within 10 s to be
@@ -178,17 +165,16 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
    crash or restart at any point is safe; the next sync resumes (`interrupted_job`).
 7. **Politeness**: `Limiter` halves parallelism and doubles the delay on 429/503/timeouts/slow
    responses and recovers gradually. Downloads start at 2 at a time and `auto` rises to
-   `parallel_max` (default 4); scans read 4 pages at once. Respect robots.txt on every site
-   except lolroms (point 8).
+   `parallel_max` (default 4); scans read 4 pages at once. robots.txt isn't read (point 8).
 8. **Access to lolroms** (`site_access.py`, December 2026): the site's firewall blocks automated
    listing requests and robots.txt says `Disallow: /`, but the site publishes `/bulk_download.py`
    and lets through requests with that script's identity (`User-Agent` + `X-LoLRoms-Token`). Rom
-   Sync uses that identity **on lolroms.com only** (`headers_for`, `is_lolroms`) and doesn't apply
-   lolroms' robots.txt. `Engine._site_lets_us_in()` reads the front page before each scan/sync; on
+   Sync sends that identity on every request (`site_access.headers`) and, like the script, doesn't
+   read robots.txt. `Engine._site_lets_us_in()` reads the front page before each scan/sync; on
    a firewall block it re-reads the script once (`refresh_identity`, saved as `site_agent` /
    `site_token`), retries with a new client, and otherwise stops the job with `BLOCKED_MSG`
    changing nothing. Use the site's sanctioned channel only: never imitate a browser, solve
-   challenges, or switch protocols to slip past the firewall. Mock: mode `gated`
+   challenges, or switch protocols to slip past the firewall. The mock always behaves like this
    (`site.agent/token`, `script_agent/script_token`, `script_status`); tests in test_access.py.
 
 ## Publishing (GitHub: sireteanu/rom-sync)
@@ -221,6 +207,7 @@ start.bat, run.py   launchers (`run` name so it never shadows the package)
   site when the user asks, and never start a download of the real site unless they asked for it
   (it can be hundreds of GB).
 - Keep saved settings working across versions: convert old keys instead of dropping a user's choices.
+  (1.4.15 removed the conversions for versions before 1.4.14; don't bring them back.)
 - Files Rom Sync writes for itself go through `.tmp` + `os.replace`.
 
 ## Gotchas

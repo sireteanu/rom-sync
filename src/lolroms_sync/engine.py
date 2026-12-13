@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import importlib.util
 import logging
 import os
@@ -10,7 +9,6 @@ import time
 from collections import deque
 from typing import Optional
 from urllib.parse import urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
 
@@ -22,16 +20,14 @@ from .core.sync import MANIFEST_NAME, FileInfo, Manifest, size_range, stamp_fold
 from .core.util import fmt_bytes, parse_size, safe_segment
 
 from . import __version__
-from .catalog import Catalog, SET_DATE, SYNCED_WORDS, parent_of, renamed_path
+from .catalog import Catalog, SYNCED_WORDS
 from .core.urls import UrlRules
-from .folder_map import FolderMap, clean_place, from_old_settings
-from .renamed import merge_renamed_folders
+from .folder_map import FolderMap, clean_place
 from . import feed as sitefeed
 from .scanner import Scanner
 from . import site_access
 
 log = logging.getLogger("dircrawl")
-USER_AGENT = f"Mozilla/5.0 (compatible; lolroms-sync/{__version__})"
 BLOCKED_MSG = ("lolroms is refusing Rom Sync (its firewall blocked the request, even with the identity "
                "from the site's bulk_download.py). Nothing was changed; try again later, and check "
                "the Rom Sync page on GitHub for an update if it keeps happening.")
@@ -80,7 +76,7 @@ def parse_mode(value) -> str:
 class Engine:
     def __init__(self, config_dir: str, data_dir: str, base_url: str = "https://lolroms.com/", *,
                  data_locked: bool = False, scan_workers: int = 4, scan_delay: float = 0.1,
-                 ignore_robots: bool = False, tuning: Optional[dict] = None):
+                 tuning: Optional[dict] = None):
         os.makedirs(config_dir, exist_ok=True)
         self.config_dir = config_dir
         self.base = base_url if base_url.endswith("/") else base_url + "/"
@@ -90,17 +86,11 @@ class Engine:
         if data_locked or not s.get("data_dir"):
             self.catalog.save_settings({"data_dir": data_dir})
         self.scan_workers, self.scan_delay = scan_workers, scan_delay
-        self.ignore_robots = ignore_robots
         self.tuning = tuning or {}
         self.logbuf = LogBuffer()
         log.addHandler(self.logbuf)
         log.setLevel(logging.DEBUG)
-        self._keep_romm_settings()            # after the log is set up, so it shows in the page
         self.fmap = self._load_places()
-        moved = self.catalog.migrate_query_urls(self.base)
-        if moved:
-            log.info("lolroms now uses plain folder and file links: %d catalog entries updated to "
-                     "them (nothing on disk changes)", moved)
         self._remap(at_start=True)
         self._log_startup()
         self.job: Optional[dict] = None
@@ -121,38 +111,13 @@ class Engine:
 
     # ------------------------------------------------------------------ where folders are saved
     def _load_places(self) -> FolderMap:
-        """The "Saved as" settings; Folder map rules and names from 1.3.10-1.4.2 are converted
-        once (the rules dialog is gone, everything lives in the tree now)."""
-        s = self.catalog.settings()
-        places, kids = dict(s.get("folder_places") or {}), dict(s.get("folder_kids") or {})
-        old_rules, old_names = s.get("folder_map") or [], s.get("folder_names") or {}
-        if old_rules or old_names:
-            folders = list(self.catalog.tree(None))
-            p2, _ = from_old_settings(old_rules, old_names, folders)
-            for k, v in p2.items():
-                places.setdefault(k, v)
-            self.catalog.save_settings({"folder_places": places, "folder_map": [], "folder_names": {}})
-            log.info("Saved as: %d folder settings taken over from the Folder map", len(p2))
-        if kids:
-            # 1.4.3-1.4.5 had "where its subfolders go"; the column's full paths replaced it. Give
-            # each affected subfolder its current place as its own, so nothing moves on disk.
-            old = FolderMap(places, kids)
-            low = {k.casefold() for k in kids}
-            have = {k.casefold() for k in places}
-            n = 0
-            for folder in self.catalog.tree(None):
-                if folder and parent_of(folder).casefold() in low and folder.casefold() not in have:
-                    places[folder] = "/" + old.disk_folder(folder)
-                    n += 1
-            self.catalog.save_settings({"folder_places": places, "folder_kids": {}})
-            log.info("Saved as: %d subfolders keep their place as their own Saved as "
-                     "(the subfolders setting is gone)", n)
-        return FolderMap(places, {})
+        """The "Saved as" settings."""
+        return FolderMap(dict(self.catalog.settings().get("folder_places") or {}))
 
     def rel_of(self, url: str) -> str:
         """Where a file URL is saved, relative to the download folder ("Saved as" applied)."""
         if getattr(self, "_url_rules", None) is None:
-            self._url_rules = UrlRules(Config(start_url=self.base, keep_params=frozenset()))
+            self._url_rules = UrlRules(Config(start_url=self.base))
         return self._url_rules.rel_path(url, self.fmap)
 
     def _remap(self, at_start: bool = False) -> int:
@@ -162,35 +127,29 @@ class Engine:
                      "" if at_start else " - the next sync puts them there")
         return n
 
-    def set_place(self, path: str, place, kids: bool = False) -> dict:
+    def set_place(self, path: str, place) -> dict:
         """The tree's "Saved as" column: where this site folder goes. "" = the default.
-        ValueError says what to fix. (kids=True, where its subfolders go, is no longer offered in
-        the page but still works for the API.)"""
+        ValueError says what to fix."""
         if self.busy:
             raise RuntimeError("busy")
         path = (path or "").strip("/")
-        if not path and not kids:
+        if not path:
             raise ValueError("pick a folder")
-        value = clean_place(place, kids=kids)
-        if value.startswith("/") and not kids:
+        value = clean_place(place)
+        if value.startswith("/"):
             # the column shows and takes full paths: store them relative to where the folder sits
             # anyway, so a folder kept below its parent moves along when the parent moves
-            others = FolderMap({k: v for k, v in self.fmap.places.items() if k.casefold() != path.casefold()},
-                               self.fmap.kids)
+            others = FolderMap({k: v for k, v in self.fmap.places.items() if k.casefold() != path.casefold()})
             value = others.as_typed(path, value)
-        key = "folder_kids" if kids else "folder_places"
-        cur = dict(self.fmap.kids if kids else self.fmap.places)
-        cur = {k: v for k, v in cur.items() if k.casefold() != path.casefold()}
-        if value and not (not kids and value == safe_segment(path.rsplit("/", 1)[-1])):
+        cur = {k: v for k, v in self.fmap.places.items() if k.casefold() != path.casefold()}
+        if value and value != safe_segment(path.rsplit("/", 1)[-1]):
             cur[path] = value
-        self.catalog.save_settings({key: cur})
-        self.fmap = FolderMap(cur, self.fmap.kids) if not kids else FolderMap(self.fmap.places, cur)
-        what = f"subfolders of {path or 'the site'}" if kids else path
+        self.catalog.save_settings({"folder_places": cur})
+        self.fmap = FolderMap(cur)
         if path in cur:
-            log.info("Saved as: %s go%s to %s", what, "" if kids else "es",
-                     "the download folder" if cur[path] == "/" else cur[path])
+            log.info("Saved as: %s goes to %s", path, cur[path])
         else:
-            log.info("Saved as: %s back to %s", what, "their own places" if kids else "its own name")
+            log.info("Saved as: %s back to its own name", path)
         moved = self._remap()
         return {"path": path, "place": cur.get(path, ""), "moved": moved}
 
@@ -238,23 +197,6 @@ class Engine:
                         "ran before, check that the config folder mapping (%s) points at the folder that "
                         "holds your old catalog.db - your ticks are stored there.", self.config_dir)
 
-    def _keep_romm_settings(self) -> None:
-        """The RomM Mapper moved to ROM Mapper (1.3.5). Choices made here are left in
-        <config>/romm-mapper.json - written once from the catalog if that file is missing - so
-        they can be copied over. Nothing else reads them any more."""
-        cur = self.catalog.settings().get("romm") or {}
-        path = os.path.join(self.config_dir, "romm-mapper.json")
-        if not cur or os.path.exists(path):
-            return
-        try:
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(cur, f, ensure_ascii=False, indent=1, sort_keys=True)
-            os.replace(tmp, path)
-            log.info("Your RomM Mapper choices are in %s - copy that file to ROM Mapper to keep them", path)
-        except OSError:
-            pass
-
     # ------------------------------------------------------------------ settings
     @property
     def data_dir(self) -> str:
@@ -276,10 +218,9 @@ class Engine:
             if k == "outage_wait_hours":
                 v = max(0.0, float(v or 0))
                 v = int(v) if v == int(v) else v
-            if k in ("interrupted_job", "folder_map", "folder_names", "folder_places", "folder_kids",
-                     "feed_state"):
+            if k in ("interrupted_job", "folder_places", "feed_state", "site_agent", "site_token"):
                 continue
-            if k in ("refresh_before_sync", "check_remote", "resume_interrupted", "use_feed"):
+            if k in ("refresh_before_sync", "resume_interrupted", "use_feed"):
                 v = bool(v)
             if k == "file_mode":
                 v = parse_mode(v)
@@ -338,29 +279,26 @@ class Engine:
         n = int(settings.get("parallel_max") or 4) + 2
         if not downloads:
             n += self.scan_workers
-        # lolroms: identify as the site's own bulk downloader (site_access.py)
+        # identify as the site's own bulk downloader (site_access.py)
         return httpx.AsyncClient(http2=http2, follow_redirects=True, max_redirects=8,
                                  timeout=httpx.Timeout(15.0, connect=10.0),
                                  limits=httpx.Limits(max_connections=n, max_keepalive_connections=n),
-                                 headers=site_access.headers_for(self.base, settings, USER_AGENT))
+                                 headers=site_access.headers(settings))
 
     async def _site_job(self, client, kind: str, root: str, summary: dict) -> None:
-        robots = await self._robots(client)
         if kind in ("scan", "scan+sync"):
             self.job["phase"] = "reading the site"
-            summary["scan"] = await self._scan(client, robots, root)
+            summary["scan"] = await self._scan(client, root)
         if kind == "scan+sync" and (summary.get("scan") or {}).get("site_down"):
             log.error("Sync skipped: the site can't be reached. It runs again at the next sync.")
         elif kind in ("sync", "scan+sync") and not self.stop_requested:
-            summary["sync"] = await self._sync(client, robots)
+            summary["sync"] = await self._sync(client)
 
     async def _site_lets_us_in(self, client, refresh: bool = True) -> bool:
         """Read the site's front page once before a job. False only when lolroms' firewall refuses
         Rom Sync; then (refresh=True) the current identity is read from bulk_download.py and saved,
         so the caller can try once more with a new client. Any other problem (site down, no
         network) is left to the scan's and sync's own waiting and retries."""
-        if not site_access.is_lolroms(self.base):
-            return True
         try:
             r = await client.get(self.base, timeout=20)
         except httpx.HTTPError:
@@ -379,24 +317,6 @@ class Engine:
                 self.catalog.save_settings({"site_agent": agent, "site_token": token})
                 log.info("Updated Rom Sync's downloader identity from bulk_download.py")
         return False
-
-    async def _robots(self, client) -> Optional[RobotFileParser]:
-        if self.ignore_robots:
-            return None
-        if site_access.is_lolroms(self.base):
-            # lolroms' robots.txt (Disallow: /) is for uninvited crawlers; the site publishes
-            # bulk_download.py for whole-folder downloads and Rom Sync uses that identity
-            return None
-        p = urlsplit(self.base)
-        try:
-            r = await client.get(f"{p.scheme}://{p.netloc}/robots.txt", timeout=10)
-            if r.status_code == 200 and "html" not in r.headers.get("content-type", ""):
-                rp = RobotFileParser()
-                rp.parse(r.text.splitlines())
-                return rp
-        except httpx.HTTPError:
-            pass
-        return None
 
     async def _run(self, kind: str, root: str) -> None:
         started = time.time()
@@ -439,11 +359,10 @@ class Engine:
             self.catalog.invalidate()            # final numbers show right away
             self._schedule_next()
 
-    async def _scan(self, client, robots, root: str = "", roots=None, pages=()) -> dict:
+    async def _scan(self, client, root: str = "", roots=None, pages=()) -> dict:
         """Read the site: root and everything below it, or each of roots; pages: folders to read
         one page each (from the list of recent changes)."""
         out: dict = {}
-        renamed: dict = {}
         started = time.time()
 
         wait = float(self.catalog.settings().get("scan_wait_minutes", 30) or 0) * 60
@@ -452,37 +371,23 @@ class Engine:
         async def run(r: str, recurse: bool = True) -> dict:
             nonlocal down
             self.scanner = Scanner(self.catalog, self.base, client, workers=self.scan_workers,
-                                   delay=self.scan_delay, user_agent=USER_AGENT, robots=robots,
+                                   delay=self.scan_delay,
                                    folder_map=self.fmap, site_wait=wait,
                                    check_every=self.tuning.get("outage_check", 30.0))
             res = await self.scanner.run(r, recurse)
-            renamed.update(res.get("renamed") or {})
             down = down or res.get("status") == "site down"
             return res
 
         for r in (roots if roots is not None else [root]):
             if self.stop_requested or down:
                 break
-            r = renamed_path(r, renamed)            # an earlier folder in this loop found it renamed
             out[r or "/"] = await run(r)
-            if r and r not in self.scanner.read and not self.stop_requested and not down:
-                # couldn't read a ticked folder: the site may have renamed it to a newer set date,
-                # so read its parent's listing (just that page) to find it and move the ticks
-                last = r.rsplit("/", 1)[-1]
-                if SET_DATE.search(last):
-                    log.info("%s couldn't be read - checking whether the site renamed it", r)
-                    await run(parent_of(r), recurse=False)
-                    new = renamed_path(r, renamed)
-                    if new != r and not self.stop_requested:
-                        out[new] = await run(new)
         for d in pages:
             if self.stop_requested or down:
                 break
             out[d or "/"] = await run(d, recurse=False)
         if down:
             out["site_down"] = True
-        if renamed:
-            self._follow_map_renames(renamed)
         missing = self.catalog.missing_ticks()
         if missing and not down and not self.stop_requested:
             log.warning("Ticked folders that aren't on the site any more (removed, or renamed by the "
@@ -495,12 +400,10 @@ class Engine:
             self.catalog.save_settings({"feed_state": st})
         return out
 
-    async def _feed_plan(self, client, robots, roots: list) -> Optional[dict]:
+    async def _feed_plan(self, client, roots: list) -> Optional[dict]:
         """Read the site's list of recent changes and decide which ticked folders need re-reading
         (feed.py). None: no usable list - re-read everything as usual."""
         url = self.base + sitefeed.FEED_PATH
-        if robots is not None and not robots.can_fetch(USER_AGENT, url):
-            return None
         try:
             r = await client.get(url, timeout=30)
             if r.status_code != 200:
@@ -525,21 +428,7 @@ class Engine:
             log.info("Re-reading %d ticked %s in full: %s", len(rs), "folder" if len(rs) == 1 else "folders", reason)
         return p
 
-    def _follow_map_renames(self, renamed: dict) -> None:
-        """"Saved as" settings of folders the site renamed to a newer set date follow them."""
-        rename = lambda p: renamed_path(p, renamed)                     # noqa: E731
-        places, kids = FolderMap.renamed(self.fmap.places, rename), FolderMap.renamed(self.fmap.kids, rename)
-        # a Saved as that is now just the folder's own name (−date on a folder the site has since
-        # renamed without the date) isn't a setting any more
-        places = {k: v for k, v in places.items() if v != safe_segment(k.rsplit("/", 1)[-1])}
-        if places == self.fmap.places and kids == self.fmap.kids:
-            return
-        self.catalog.save_settings({"folder_places": places, "folder_kids": kids})
-        self.fmap = FolderMap(places, kids)
-        log.info("Saved as: renamed folders keep where you save them")
-        self._remap()
-
-    async def _sync(self, client, robots) -> dict:
+    async def _sync(self, client) -> dict:
         s = self.catalog.settings()
         types = parse_types(s["types"])
         data_dir = s["data_dir"]
@@ -552,11 +441,11 @@ class Engine:
             self.job["phase"] = "refreshing the selected folders"
             full, covered, pages, known = roots, [], [], 0.0
             if s.get("use_feed", True):
-                p = await self._feed_plan(client, robots, roots)
+                p = await self._feed_plan(client, roots)
                 if p is not None:
                     full, covered, pages, known = p["full"], p["covered"], p["folders"], p["known"]
             started = time.time()
-            res = await self._scan(client, robots, roots=full, pages=pages)
+            res = await self._scan(client, roots=full, pages=pages)
             if self.stop_requested:
                 return {}
             if res.get("site_down"):
@@ -566,21 +455,13 @@ class Engine:
                 self.catalog.settings().get("feed_state") or {}, self.catalog.selection_roots(),
                 full, started, covered, known)})
         self.scanner = None
-        # folders the site renamed (e.g. dropped their set date): move what's already downloaded
-        # to the new name first, so it isn't downloaded again
-        self.job["phase"] = "checking the download folder"
-        disk_folders = {self.fmap.disk_folder(p) for p in self.catalog.tree(None)}
-        try:
-            await asyncio.to_thread(merge_renamed_folders, data_dir, disk_folders)
-        except Exception as e:  # never let tidying fail a sync
-            log.warning("Could not move files of renamed folders: %s", e)
         self.job["phase"] = "checking what needs downloading"
         files = self.catalog.files_under(self.catalog.selected_dirs(), types)
         recognised = DOWNLOAD_EXTENSIONS | (types or frozenset())
-        cfg = Config(start_url=self.base, download_dir=data_dir, check_remote=bool(s["check_remote"]),
+        cfg = Config(start_url=self.base, download_dir=data_dir,
                      min_free=parse_size(str(s["min_free"] or "0")), download_exts=recognised,
                      file_mode=int(parse_mode(s.get("file_mode", "")), 8) if parse_mode(s.get("file_mode", "")) else None,
-                     user_agent=USER_AGENT, retry_wait=self.tuning.get("retry", 2.0),
+                     retry_wait=self.tuning.get("retry", 2.0),
                      outage_wait=float(s.get("outage_wait_hours", 12) or 0) * 3600,
                      outage_check=self.tuning.get("outage_check", 30.0))
         manifest = Manifest(data_dir)
@@ -619,9 +500,8 @@ class Engine:
             self.catalog.set_local(url, None, None, err)
             self.catalog.add_change(job_id, "failed", rel, None, err)
 
-        allowed = (lambda u: robots.can_fetch(USER_AGENT, u)) if robots else None
         self.downloader = dl = Downloader(cfg, client, manifest, self.gate, root=data_dir,
-                                          bucket=RateLimit(rate) if rate else None, allowed=allowed,
+                                          bucket=RateLimit(rate) if rate else None,
                                           on_done=on_done, on_failed=on_failed)
         queue: asyncio.Queue = asyncio.Queue()
         claimed = [0]                            # taken from the queue, not finished yet

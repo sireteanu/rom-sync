@@ -15,7 +15,7 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass
-from email.utils import formatdate, parsedate_to_datetime
+from email.utils import parsedate_to_datetime
 from typing import Optional
 
 log = logging.getLogger("dircrawl")
@@ -29,11 +29,8 @@ _UNITS = {"": 0, "b": 0, "byte": 0, "bytes": 0, "k": 1, "kb": 1, "kib": 1, "m": 
           "g": 3, "gb": 3, "gib": 3, "t": 4, "tb": 4, "tib": 4}
 
 # plan() actions
-NEW, RESUME, UPDATE, CHECK, SKIP, ADOPT = "new", "resume", "update", "check", "skip", "adopt"
-# a file already in the folder that the listing gives no size for: ask the site for its size
-# (one HEAD request, nothing downloaded) before counting it as complete
-MEASURE = "measure"
-FETCH_ACTIONS = (NEW, RESUME, UPDATE, CHECK, MEASURE)
+NEW, RESUME, UPDATE, SKIP, ADOPT = "new", "resume", "update", "skip", "adopt"
+FETCH_ACTIONS = (NEW, RESUME, UPDATE)
 
 
 @dataclass(frozen=True)
@@ -182,10 +179,6 @@ def http_date_epoch(value: Optional[str]) -> Optional[float]:
         return None
 
 
-def http_date(epoch: float) -> str:
-    return formatdate(epoch, usegmt=True)
-
-
 # --------------------------------------------------------------------------- manifest
 @dataclass
 class Record:
@@ -270,8 +263,7 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------- decisions
-def plan(dest: str, rec: Optional[Record], info: FileInfo, *, check_remote: bool = False,
-         overwrite: bool = False, st=...) -> tuple:
+def plan(dest: str, rec: Optional[Record], info: FileInfo, *, overwrite: bool = False, st=...) -> tuple:
     """Decide what to do with one listed file -> (action, reason). `st`: os.stat(dest) if the
     caller already has it (None = the file doesn't exist), so the disk is asked only once."""
     part = dest + ".part"
@@ -299,8 +291,6 @@ def plan(dest: str, rec: Optional[Record], info: FileInfo, *, check_remote: bool
             return UPDATE, f"size changed on the site ({rec.listing_size} -> {info.size})"
         if info.size and size_matches(size, info.size) is False:
             return UPDATE, f"size on the site is {info.size}"
-        if check_remote or (not info.date and not info.size and (rec.last_modified or rec.etag)):
-            return CHECK, "asking the server whether it changed"
         return SKIP, "up to date"
 
     # Already in the folder but not downloaded by this tool (or the manifest was deleted).
@@ -312,8 +302,4 @@ def plan(dest: str, rec: Optional[Record], info: FileInfo, *, check_remote: bool
         return UPDATE, f"size on the site is {info.size}"
     if newer:
         return UPDATE, f"newer on the site ({info.date})"
-    if check_remote or (not info.date and not info.size):
-        return CHECK, "asking the server whether it changed"
-    if not info.size:              # lolroms lists no sizes since November 2026
-        return MEASURE, "already in the folder - asking the site for its size"
     return ADOPT, "already in the folder"

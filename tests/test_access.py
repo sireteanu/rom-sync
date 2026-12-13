@@ -1,8 +1,6 @@
 """lolroms' firewall and robots.txt (December 2026), and the site's own bulk downloader identity."""
 from __future__ import annotations
 
-import pytest
-
 from conftest import EXPECTED_ATARI, on_disk, scan, select, sync, tree
 
 from lolroms_sync import site_access
@@ -12,14 +10,8 @@ def _log(c):
     return " ".join(l["msg"] for l in c.get("/api/status", params={"log_since": 0}).json()["log"])
 
 
-@pytest.fixture
-def lolroms_host(monkeypatch):
-    """Treat the mock site's address as lolroms.com."""
-    monkeypatch.setattr(site_access, "SITE_HOSTS", ("lolroms.com", "127.0.0.1", "localhost"))
-
-
-def test_the_sites_downloader_identity_gets_past_the_firewall(site_factory, app_factory, lolroms_host):
-    site = site_factory("gated")
+def test_the_sites_downloader_identity_gets_past_the_firewall(site_factory, app_factory):
+    site = site_factory()
     c = app_factory(site)
     scan(c)
     assert tree(c)["node"]["files"] > 0
@@ -33,25 +25,15 @@ def test_the_sites_downloader_identity_gets_past_the_firewall(site_factory, app_
 
 
 def test_robots_txt_disallowing_everything_does_not_stop_the_sanctioned_downloader(
-        site_factory, app_factory, lolroms_host):
-    site = site_factory("gated")                     # its robots.txt says Disallow: /
+        site_factory, app_factory):
+    site = site_factory()                            # its robots.txt says Disallow: /
     c = app_factory(site)
     scan(c, "Atari")
     assert tree(c, "Atari")["node"]["files"] > 0
 
 
-def test_other_sites_keep_rom_syncs_own_name_and_their_robots_txt(site_factory, app_factory):
-    site = site_factory("gated")                     # not treated as lolroms here
-    c = app_factory(site)
-    scan(c)
-    assert tree(c)["node"]["files"] == 0                     # robots.txt: Disallow: / is respected
-    agents = {h.get("User-Agent", "") for _, h in site.requests}
-    assert agents and all("lolroms-sync/" in a for a in agents)
-    assert not any("X-LoLRoms-Token" in h for _, h in site.requests)
-
-
-def test_a_changed_token_is_read_from_bulk_download_py(site_factory, app_factory, lolroms_host):
-    site = site_factory("gated")
+def test_a_changed_token_is_read_from_bulk_download_py(site_factory, app_factory):
+    site = site_factory()
     site.token = site.script_token = "NewToken42"    # the owner changed the script's token
     c = app_factory(site)
     scan(c, "Atari")
@@ -64,9 +46,8 @@ def test_a_changed_token_is_read_from_bulk_download_py(site_factory, app_factory
     assert not any(p.startswith("/bulk_download.py") for p, _ in site.requests)
 
 
-def test_still_refused_stops_with_a_clear_message_and_changes_nothing(site_factory, app_factory,
-                                                                       lolroms_host):
-    site = site_factory("gated")
+def test_still_refused_stops_with_a_clear_message_and_changes_nothing(site_factory, app_factory):
+    site = site_factory()
     c = app_factory(site)
     scan(c)
     before = tree(c)["node"]["files"]
@@ -95,5 +76,6 @@ def test_identity_is_read_from_the_real_script_layout():
               '"X-LoLRoms-Token": "TransparentBanana"\n})\n')
     assert site_access.parse_script(script) == ("LoLROMs Downloader/1.0", "TransparentBanana")
     assert site_access.parse_script("print('hello')") is None
-    assert site_access.is_lolroms("https://lolroms.com/Atari") and site_access.is_lolroms("https://www.lolroms.com/")
-    assert not site_access.is_lolroms("https://example.com/lolroms.com")
+    assert site_access.headers({}) == {"User-Agent": "LoLROMs Downloader/1.0",
+                                       "X-LoLRoms-Token": "TransparentBanana"}
+    assert site_access.headers({"site_token": "New"})["X-LoLRoms-Token"] == "New"

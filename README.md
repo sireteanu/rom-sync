@@ -40,8 +40,7 @@ It runs as a web page: in Docker (made for Unraid) or on Windows.
 |---|---|
 | Catalog | **Scan site** reads every listing page of lolroms.com (about 330 folders, 117,000+ files) into a local database. File links are never requested while scanning. Sections linked only from the site's header bar (Arcade, Pokéhacks, FLAC, DATs) are included. |
 | Folder tree | Every folder with file count, total size, newest file date and how much is synced. Columns sort by clicking their header (ascending → descending → name order). Search box finds folders by name. |
-| Saved as | A column in the folder tree with every folder's full path in the download folder (`/Apple/II`). Type another path (`/Apple II`) to put it there, or click **−date** on a dated folder. Everything below a folder follows it. While typing, RomM's platforms are suggested (`Sega 32X` -> `/sega32`), and a badge names the RomM platform a folder is saved under. |
-| Renamed folders | When the site moves a folder to a newer set date (`Archimedes (2023…)` → `Archimedes (2026…)`), ticks and Saved as settings follow it, after a scan or by themselves during a sync. |
+| Saved as | A column in the folder tree with every folder's full path in the download folder (`/Apple/II`). Type another path (`/Apple II`) to put it there. Everything below a folder follows it. While typing, RomM's platforms are suggested (`Sega 32X` -> `/sega32`), and a badge names the RomM platform a folder is saved under. |
 | Selection | Tri-state tick boxes. Ticking a folder includes everything below it, including folders the site adds later. A folder with files of its own *and* subfolders shows a **Files in this folder** row, so its own files can be ticked without its subfolders. Ticks are saved immediately. |
 | Sync | Downloads only what's missing, half-finished (`.part`, resumed) or changed on the site (date or size in the listing differs). Unchanged files cost no network request. |
 | Dates | Each saved file gets the date the website lists for it (12:00 local time). After a sync, each folder gets the date of its newest file. |
@@ -125,9 +124,12 @@ Since December 2026 lolroms' firewall (Cloudflare) answers automated listing req
 its own bulk downloader, [`bulk_download.py`](https://lolroms.com/bulk_download.py), and lets
 through requests that identify themselves like that script: its `User-Agent`
 (`LoLROMs Downloader/1.0`) and its `X-LoLRoms-Token` header. That is the site's sanctioned way to
-download whole folders, so Rom Sync (`site_access.py`) uses that identity on lolroms.com - and
-only there - and doesn't apply lolroms' `robots.txt`, which the site's own downloader doesn't read
-either. Other sites get Rom Sync's own name and their `robots.txt` is respected.
+download whole folders, so Rom Sync (`site_access.py`) uses that identity for every request and
+doesn't read `robots.txt`, just like the site's own downloader. Rom Sync works with lolroms.com
+only.
+
+Unlike `bulk_download.py`, which downloads the files directly in one folder, Rom Sync reads every
+subfolder too (`Nintendo/Virtual Boy/T-En` when `Nintendo/Virtual Boy` is ticked).
 
 - **Before every scan or sync** Rom Sync reads the front page once. If the firewall refuses it, it
   reads the current `bulk_download.py`, saves the User-Agent and token written there (settings
@@ -143,9 +145,8 @@ either. Other sites get Rom Sync's own name and their `robots.txt` is respected.
 - A **full scan** starts at `https://lolroms.com/` and follows folder links (plain paths such as
   `/Nintendo/Virtual%20Boy`; `scanner.PathRules`) breadth-first
   with up to 4 parallel requests, pacing itself (it halves parallelism and doubles the delay on
-  429/503/timeouts or slow answers and recovers gradually). On lolroms it identifies itself as the
-  site's own bulk downloader (see [Access to lolroms](#access-to-lolroms)); on any other site it
-  uses its own name and respects `robots.txt`.
+  429/503/timeouts or slow answers and recovers gradually). It identifies itself as the site's own
+  bulk downloader (see [Access to lolroms](#access-to-lolroms)).
 - Every listing row gives the file's name, link and **date** - and, except in November 2026, its
   **size** (see [facts](#facts-about-lolromscom-this-relies-on)). Files are recognised from the
   link alone (`/Folder/Name.7z`); they are never requested during a scan. Links are kept in one
@@ -184,7 +185,7 @@ downloaded before:
 | `.part` file, or smaller than recorded | **Resume** from where it stopped (HTTP Range) |
 | Listing date or size differs from when it was saved | **Update**: download again; the old copy is replaced only when the new one is complete |
 | Matches | **Skip**, no request |
-| Present but not in the manifest (copied in by hand) | **Adopt** if its size fits the listing, otherwise resume/update. When the listing shows no size (lolroms since November 2026): **Measure** - one HEAD request for the site's size (`Content-Length`, nothing downloaded); same size -> adopted, smaller -> resumed, different -> downloaded again. If the site gives no usable size it's adopted as before |
+| Present but not in the manifest (copied in by hand) | **Adopt** if its size fits the listing (or the listing shows none), otherwise resume (smaller) or update (bigger, or newer on the site) |
 
 - Planning runs in a worker thread (`plan_all()` in `Engine._sync`; the manifest's SQLite connection
   allows it because no download runs yet) and asks the disk once per file (`os.stat`, passed to
@@ -203,19 +204,11 @@ downloaded before:
   folder_map)` applies it when a listing is read; saving a place (and every start) recomputes all
   catalog paths (`Catalog.remap()`); files whose place changed are planned afresh by the next sync (a
   copy already at the new place is adopted by size). Clean up maps catalog folders to disk with the
-  same map; several site folders may share one disk folder. Older settings are converted once at start:
-  Folder map rules and names from 1.3.10-1.4.2 (`folder_map`, `folder_names`, `from_old_settings`) and
-  the 1.4.3-1.4.5 subfolder setting (`folder_kids`: each affected subfolder gets its current place).
+  same map; several site folders may share one disk folder.
 - **Ticks** don't invalidate the cached tree (they change no folders, counts or sizes; tick states are
   computed from the rules on every request). The page saves ticks one after another and redraws once
   after the last (`select()` / `selEpoch` in app.js), so a refresh started before a newer tick can't
   put an old tick state back.
-- **Renamed folders** (`Catalog.follow_renames()`, run after every finished scan): a ticked folder the
-  site no longer lists, whose parent now lists a folder with the same name apart from the set date
-  (either form, see the lolroms facts below; the newest if there are several), gets its selection rules moved
-  there; its Saved as settings follow (`Engine._follow_map_renames`). During
-  the pre-sync refresh, a ticked dated folder that can't be read makes the engine read its parent's
-  listing only (`Scanner.run(parent, recurse=False)`), follow the rename, and refresh the new folder.
 - **List of recent changes** (`feed.py`, `/rss.xml`: `<item>` with a link to the file and `pubDate`, no
   sizes; ~100-200 files, often under a day). Before a sync's refresh, `Engine._feed_plan()` reads it;
   `feed.plan()` lets a ticked root skip its full re-read only if the feed's oldest item is no newer
@@ -224,12 +217,8 @@ downloaded before:
   (`Scanner.run(recurse=False)`). Times live in the internal `feed_state` setting (`site_read` from
   the last finished full scan; per root `read`/`known`), moved back by `MARGIN` (10 min) for clock
   differences. No feed, a bad feed or `use_feed: false` = the old full refresh.
-- **Files of renamed folders** (`renamed.py`, start of every sync): a folder on disk whose name ends
-  in a set date is merged into its plain-named sibling when the catalog saves a site folder at the
-  plain path and none at the dated one; files move only where nothing is in the way, and their
-  download records move along. `Catalog.prune()` only trusts folders whose page was read in that
-  scan (`scanned >= scan start`), not ones merely linked, so a parent-only read can't drop its
-  subfolders' contents.
+- `Catalog.prune()` only trusts folders whose page was read in that scan (`scanned >= scan start`),
+  not ones merely linked, so a one-page read can't drop its subfolders' contents.
 - Files are written as `<name>.part` and renamed when complete. A web page received instead of a
   file is rejected, and archive headers are checked (7z/zip/rar…).
 - **Dates**: lolroms sends no `Last-Modified` header, so the listing date is the only date; files
@@ -330,9 +319,6 @@ The RomM Mapper (platform links next to the download folder and a generated `con
 besides Rom Sync's downloads. What is left here:
 
 - Platform links Rom Sync created stay where they are; ROM Mapper manages links of the same form.
-- Your folder choices stay in `<config>/romm-mapper.json` (written from the catalog at the first
-  start of 1.3.5 if that file was missing). Copy it into ROM Mapper's config folder to keep them.
-- The catalog's old `romm` setting is no longer read.
 
 ---
 
@@ -353,13 +339,11 @@ Stored in the catalog (`settings` table); changed in the Settings dialog or `POS
 | `full_scan_every_days` | `7` | With the schedule on: full scan when the last one is older |
 | `refresh_before_sync` | `true` | Re-read the ticked folders' listings before each sync |
 | `resume_interrupted` | `true` | Continue an unfinished sync when the app starts |
-| `check_remote` | `false` | Ask the server about every existing file (exact, one request per file) |
 | `outage_wait_hours` | `12` | How long a sync waits for the site when it's down before pausing (0 = don't wait; files then fail after their retries) |
 | `interrupted_job` | `""` | Internal: set while a sync runs |
 | `use_feed` | `true` | Before a sync, re-read only the ticked folders the site's list of recent changes names |
 | `feed_state` | `{}` | Internal: when ticked folders were last read in full / known (feed.py) |
 | `folder_places` | `{}` | Saved as: `{site folder: place}`; changed only with `POST /api/folder-place` |
-| `folder_map`, `folder_names`, `folder_kids` | | From 1.3.10-1.4.5; converted to `folder_places` at start, then emptied |
 | `site_agent`, `site_token` | `""` | Internal: lolroms' downloader identity read from `bulk_download.py` (empty = the built-in one) |
 
 ---
@@ -377,7 +361,6 @@ Stored in the catalog (`settings` table); changed in the Settings dialog or `POS
 | `--password` | `LOLROMS_PASSWORD` | none | Ask for this password (HTTP Basic, any user name); `/api/health` stays open |
 | `--lock-data` | `LOLROMS_DATA_LOCKED=1` | off (on in Docker) | Download folder can't be changed in the page |
 | `--no-browser` | `LOLROMS_NO_BROWSER=1` | off (on in Docker) | Don't open a browser tab |
-| `--site URL` | `LOLROMS_SITE` | `https://lolroms.com/` | Hidden; for tests |
 
 Docker only: `PUID`/`PGID` (default 99/100 = Unraid nobody/users; the entrypoint drops to this user
 with `setpriv`), `UMASK` (default `000`), `TZ` (file dates and schedule). If the port is busy and
@@ -391,7 +374,6 @@ answers like Rom Sync, a new start just opens the running copy; otherwise it exp
 |---|---|
 | `<config>/catalog.db` | SQLite (WAL): `dirs`, `files` (listing date/size, local state), `selection` (rules), `settings`, `scans`, `history`, `changes` (per-file change history: time, local day, sync id = its start time, kind new/updated/resumed/failed/deleted, path, size, note; pruned after 365 days) |
 | `<config>/rom-sync.log` | Log (rotating, 2 MB × 3). Each start logs the catalog path, size and contents (folders, files, ticks, last full scan) and the download folder's top-level items; a warning when the catalog is new or empty but the download folder isn't (wrong `/config` mapping) |
-| `<config>/romm-mapper.json` | RomM Mapper choices from before 1.3.5, kept for copying to ROM Mapper |
 | `<data>/<site path>` | Synced files, same folder structure as the site (`Nintendo/Super Famicom/…`), except where Saved as puts a folder elsewhere |
 | `<data>/.dir_crawler.db` | Manifest: what the listing said for each saved file, Last-Modified/ETag, per-site parallel limit |
 | `<data>/…/*.part` | Unfinished downloads (resumed later) |
@@ -466,9 +448,8 @@ src/lolroms_sync/            the web app
   site_access.py  lolroms' bulk-downloader identity (headers, token refresh) and firewall-block check
   cleanup.py    Clean up: walk the download folder, judge files (gone/part/unticked), delete confirmed ones
   folder_check.py  Check folder: compare the download folder with what the catalog counts as synced
-  renamed.py    move files of folders the site renamed (old dated name -> new name) before a sync
   feed.py       the site's list of recent changes: which ticked folders a sync must re-read
-  folder_map.py Saved as: where each site folder (and its subfolders) goes on disk
+  folder_map.py Saved as: where each site folder goes on disk
   static/       index.html, app.css, app.js - no build step, no CDN
   core/         the sync engine (from lolroms-downloader; its command-line tool was removed in 1.3.0)
     download.py   Downloader: plan() + download(), .part/resume, dates, permissions, run_item()
@@ -531,16 +512,17 @@ things to check. Trimmed copies of live pages are in `tests/fixtures/` (`test_pa
 - **November 2026: plain paths.** Folders: `https://lolroms.com/Nintendo/Virtual%20Boy`; files:
   `https://lolroms.com/Nintendo/Virtual%20Boy/3-D%20Tetris%20%28USA%29.7z` (every segment
   percent-encoded, like `quote(path, safe="/")`). Sort links are relative: `?sort=name|date|size`.
-  Old `?dir=` / `?file=` links, and folders the site doesn't have, answer **200 with the root
-  listing**. Catalogs with old links are rewritten at start (`Catalog.migrate_query_urls`).
+  Folders the site doesn't have (and the old `?dir=` / `?file=` links) answer **200 with the root
+  listing**. Rom Sync reads plain paths only (since 1.4.15 it no longer converts catalogs from
+  before November 2026).
 - Page: `<nav>` (header bar) then `<main><div class="container">`, with
   `<div class="path"><a href="/">Home</a> / <a href="/Nintendo">Nintendo</a> / …</div>` (breadcrumb;
   its last link is the folder shown - `scanner.shown_dir()`), `<div class="sortbar">` and
   `<div class="list">`. The root page has no breadcrumb and no sort bar.
 - Folder row: `<div class="row"><a href="/Nintendo/Virtual%20Boy/T-En">T-En</a></div>`. File row:
-  `<div class="row"><a href="/…/Name.7z">Name</a><span class="file-meta">2025-11-24</span></div>` -
-  **the date only, no size** in November 2026 (before: `2025-11-22 • 1.16 KB`, with 📄/📁 in the link
-  text; since December 2026 `2026-09-09 • 16 KB` again). The link text is never used (names contain dates).
+  `<div class="row"><a href="/…/Name.7z">Name</a><span class="file-meta">2026-09-09 • 16 KB</span></div>`
+  (`LinkExtractor._row_info` reads the `.file-meta` of the link's row; November 2026 showed the date
+  only). The link text is never used (names contain dates).
 - Ignored regions: `.sortbar`, `.path`, `<nav>` - except that a full scan reads one-level folder
   links from the root page's header bar (`header_dirs()`): `/Arcade`, `/Pokéhacks` (unencoded),
   `/FLAC`, `/DATs`. The bar also links `/bulk_download.py` (with a `download` attribute) and
@@ -558,7 +540,6 @@ things to check. Trimmed copies of live pages are in `tests/fixtures/` (`test_pa
   `Acorn/Archimedes`), and a `?dir=` the site didn't have answered 200 with another folder's
   listing, not 404. `scanner.shown_dir()` compares the folder shown with the folder asked for and
   treats a mismatch as "not on the site any more" (since November 2026 it reads the breadcrumb).
-- Before October 2026 many folders carried the dump set's date at the end of the name, in two forms:
-  `Archimedes (20231029-220453)` (` (YYYYMMDD-HHMMSS)`) and
-  `PC Engine CD & TurboGrafx CD (2026-10-14 05-51-53)` (` (YYYY-MM-DD HH-MM-SS)`); seen October 2026.
-  `catalog.SET_DATE` and `SET_DATE` in app.js match both.
+- Before October 2026 many folders carried the dump set's date at the end of the name
+  (`Archimedes (20231029-220453)`) and were renamed when a newer set arrived; Rom Sync followed
+  those renames until 1.4.14. The site no longer does this, so 1.4.15 removed that code.

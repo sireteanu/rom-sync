@@ -139,7 +139,7 @@ def test_changed_file_on_site_is_updated(site, app_factory):
 
 
 def test_size_change_with_same_date_is_updated(site_factory, app_factory):
-    site = site_factory("sizes")                         # only visible when the listing shows sizes
+    site = site_factory()
     c = app_factory(site)
     first(site, c)
     site.modify(ADV, "2025-11-17", grow=5000)            # same day, different size
@@ -205,31 +205,6 @@ def test_part_file_restarts_if_file_changed_meanwhile(site, app_factory):
     assert (c.data / BIG).read_bytes() == site.content(BIG), "must restart, not append to the old version"
 
 
-def test_sites_without_listing_dates_use_conditional_requests(site_factory, app_factory):
-    site = site_factory("nometa")
-    c = app_factory(site)
-    first(site, c)
-    sync(c)
-    hdrs = [h for _, h in site.file_headers()]
-    assert len(hdrs) == 7 and all("If-None-Match" in h or "If-Modified-Since" in h for h in hdrs)
-    assert set(all_status(c).values()) == {"up to date"}
-    site.reset_log()
-    site.modify(ADV, "2026-03-01")
-    sync(c)
-    assert (c.data / ADV).read_bytes() == site.content(ADV)
-    assert all_status(c)[ADV] == "updated"
-
-
-def test_check_remote_asks_server_about_every_file(site, app_factory):
-    c = app_factory(site)
-    first(site, c)
-    assert c.post("/api/settings", json={"check_remote": True}).status_code == 200
-    sync(c)
-    assert len(site.file_requests()) == 7
-    assert set(all_status(c).values()) == {"up to date"}
-
-
-# ------------------------------------------------------------------ file dates
 def test_file_date_is_the_websites_date_at_noon(site, app_factory):
     site.lm_shift_days = 40                     # server says a different day than the listing
     c = app_factory(site)
@@ -257,23 +232,6 @@ def test_dates_of_files_already_in_folder_are_corrected_without_downloading(site
     assert local_day(c.data / ADV) == "2025-11-17" and local_day(c.data / BIG) == "2025-11-17"
 
 
-def test_files_saved_without_dates_get_dated_on_next_sync(site_factory, app_factory):
-    """The real-world case: early versions couldn't read lolroms' dates, so files kept their
-    download time."""
-    plain = site_factory("nometa")
-    c = app_factory(plain)
-    atari(c)
-    for rel in (ADV, BIG):
-        os.utime(c.data / rel, (1_900_000_000, 1_900_000_000))     # "download time"
-    dated = site_factory()
-    c2 = app_factory(dated, name="config2")
-    atari(c2)
-    assert dated.file_requests() == []
-    assert local_day(c2.data / ADV) == "2025-11-17" and local_day(c2.data / BIG) == "2025-11-17"
-    assert set(all_status(c2).values()) == {"up to date"}
-
-
-# ------------------------------------------------------------------ parallel downloads
 def test_finds_and_remembers_the_servers_limit(site_factory, app_factory):
     site = site_factory("bulk")
     site.max_conc = 4
@@ -353,27 +311,12 @@ def listed(c, folder="Atari/5200"):
     return {f["name"]: f for f in c.get("/api/files", params={"path": folder}).json()["files"]}
 
 
-def test_reads_dates_from_lolroms_rows(site, app_factory):
+def test_reads_dates_and_sizes_from_lolroms_rows(site, app_factory):
     c = app_factory(site)
-    scan(c, "Atari")
-    big = listed(c)["Big.7z"]
-    assert big["date"] == "2025-11-17" and big["size"] is None       # no sizes since November 2026
-    assert all(f["date"] for f in listed(c, "Atari/2600").values())
-
-
-def test_reads_dates_and_sizes_from_lolroms_rows_with_sizes(site_factory, app_factory):
-    c = app_factory(site_factory("sizes"))
     scan(c, "Atari")
     big = listed(c)["Big.7z"]
     assert big["date"] == "2025-11-17" and big["size"] == "2.86 MB"
     assert all(f["date"] and f["size"] for f in listed(c, "Atari/2600").values())
-
-
-def test_reads_dates_and_sizes_from_table_layouts_too(site_factory, app_factory):
-    c = app_factory(site_factory("tables,sizes"))
-    scan(c, "Atari")
-    rows = listed(c, "Atari/2600").values()
-    assert rows and all(f["date"] == "2025-11-17" and f["size"] for f in rows)
 
 
 def test_folder_scan_stays_in_scope_and_never_fetches_files(site, app_factory):
@@ -413,19 +356,19 @@ def test_saved_as_moves_a_folder_elsewhere(site_factory, app_factory):
     """Saved as with a full path: the folder (and everything in it) goes there; Clean up agrees;
     clearing it puts the files back where the site has them, old copies are leftovers."""
     from conftest import kids, on_disk, scan, select, sync
-    site = site_factory("dated")
+    site = site_factory()
     c = app_factory(site)
     scan(c)
     select(c, "Atari/2600")
-    select(c, f"Acorn/{OLD_SET}")
-    r = c.post("/api/folder-place", json={"path": f"Acorn/{OLD_SET}", "place": "/Computers/Archimedes"})
+    select(c, "Acorn")
+    r = c.post("/api/folder-place", json={"path": "Acorn", "place": "/Computers/Acorn"})
     assert r.status_code == 200, r.text
     assert c.post("/api/folder-place", json={"path": "Atari/2600", "place": "/2600"}).status_code == 200
-    node = kids(c, "Acorn")[OLD_SET]
-    assert (node["custom"], node["disk_path"], node["moved"]) == (True, "Computers/Archimedes", True)
+    node = kids(c)["Acorn"]
+    assert (node["custom"], node["disk_path"], node["moved"]) == (True, "Computers/Acorn", True)
     assert "kids_to" not in node
     sync(c)
-    assert on_disk(c.data) == {"Computers/Archimedes/Zarch.7z", "2600/Adventure (USA).7z",
+    assert on_disk(c.data) == {"Computers/Acorn/Elite.7z", "2600/Adventure (USA).7z",
                                "2600/Pitfall! (USA).7z", "2600/Combat_ Tank _Plus_.7z"}
     assert c.get("/api/cleanup").json()["files"] == []
     n = len(site.file_requests())
@@ -436,29 +379,6 @@ def test_saved_as_moves_a_folder_elsewhere(site_factory, app_factory):
     sync(c)
     left = {f["path"]: f["reason"] for f in c.get("/api/cleanup").json()["files"]}
     assert set(left) == {"2600/Adventure (USA).7z", "2600/Pitfall! (USA).7z", "2600/Combat_ Tank _Plus_.7z"}
-
-
-def test_old_subfolders_setting_becomes_saved_as(site, app_factory, tmp_path):
-    """1.4.3-1.4.5 "where its subfolders go" is gone: each affected subfolder gets its current place
-    as its own Saved as, so nothing moves on disk."""
-    import json
-    import sqlite3
-    from conftest import kids, scan
-    c = app_factory(site)
-    scan(c)
-    c.__exit__(None, None, None)
-    db = sqlite3.connect(tmp_path / "config" / "catalog.db")
-    db.execute("INSERT OR REPLACE INTO settings VALUES ('folder_kids', ?)", (json.dumps({"Atari": "/"}),))
-    db.execute("INSERT OR REPLACE INTO settings VALUES ('folder_places', ?)", (json.dumps({"Atari/Lynx": "/Handhelds/Lynx"}),))
-    db.commit()
-    db.close()
-    c = app_factory(site)
-    k = kids(c, "Atari")
-    assert {n: k[n]["disk_path"] for n in k} == {"2600": "2600", "5200": "5200", "800": "800", "Lynx": "Handhelds/Lynx"}
-    assert kids(c, "Atari/800")["Flux"]["disk_path"] == "800/Flux"
-    s = c.get("/api/settings").json()["settings"]
-    assert s["folder_kids"] == {} and s["folder_places"]["Atari/2600"] == "/2600"
-    assert c.post("/api/folder-kids", json={"path": "Atari", "place": "/"}).status_code in (404, 405)
 
 
 def test_quick_ticks_all_count(site, app_factory):
@@ -488,145 +408,26 @@ def test_saved_as_refuses_bad_places(site, app_factory):
     assert kids(c)["Atari"]["custom"] is False
 
 
-def test_old_folder_map_is_taken_over_at_start(site_factory, app_factory, tmp_path):
-    """1.3.10-1.4.2 Folder map rules and names become Saved as settings when 1.4.3 starts."""
-    import json
-    import sqlite3
-    from conftest import scan
-    site = site_factory("dated")
-    c = app_factory(site)
-    scan(c)
-    c.__exit__(None, None, None)
-    db = sqlite3.connect(tmp_path / "config" / "catalog.db")
-    db.execute("INSERT OR REPLACE INTO settings VALUES ('folder_map', ?)",
-               (json.dumps([{"site": "Acorn/Archimedes (*)", "local": "Acorn/Archimedes"}]),))
-    db.commit()
-    db.close()
-    c = app_factory(site)
-    from conftest import kids
-    node = kids(c, "Acorn")[OLD_SET]
-    assert (node["place"], node["disk_path"]) == ("/Acorn/Archimedes", "Acorn/Archimedes")
-    assert c.get("/api/settings").json()["settings"]["folder_map"] == []
-
-
-def test_paths_from_1_3_7_are_put_back_at_start(site_factory, app_factory, tmp_path):
-    """1.3.7/1.3.8 saved folders without their date stamp; without a folder map rule the catalog
-    points at the site's folder names again after the update."""
-    import sqlite3
-    from conftest import scan
-    site = site_factory("dated")
-    c = app_factory(site)
-    scan(c)
-    c.__exit__(None, None, None)
-    db = sqlite3.connect(tmp_path / "config" / "catalog.db")
-    db.execute("UPDATE files SET rel='Acorn/Archimedes/Zarch.7z' WHERE name='Zarch.7z'")
-    db.commit()
-    db.close()
-    app_factory(site)
-    db = sqlite3.connect(tmp_path / "config" / "catalog.db")
-    assert db.execute("SELECT rel FROM files WHERE name='Zarch.7z'").fetchone()[0] == \
-        "Acorn/Archimedes (20231029-220453)/Zarch.7z"
-
-
-OLD_SET = "Archimedes (20231029-220453)"
-NEW_SET = "Archimedes (20261001-120000)"
-
-
-def rename_on_site(site, old=OLD_SET, new=NEW_SET):
-    """lolroms moves a folder to a newer set date: same files, new folder name."""
-    site.tree["Acorn"] = [new if n == old else n for n in site.tree["Acorn"]]
-    site.tree[f"Acorn/{new}"] = site.tree.pop(f"Acorn/{old}")
-    site.files[f"Acorn/{new}"] = site.files.pop(f"Acorn/{old}")
-
-
-def test_ticks_follow_a_folder_renamed_to_a_newer_set_date_in_a_scan(site_factory, app_factory):
+def test_saved_as_names_a_folder_on_disk(site, app_factory):
+    """A plain name renames the folder where it is; empty = the site's name again."""
     from conftest import kids, on_disk, scan, select, sync
-    site = site_factory("dated")
     c = app_factory(site)
     scan(c)
-    select(c, f"Acorn/{OLD_SET}")
-    c.post("/api/folder-place", json={"path": f"Acorn/{OLD_SET}", "place": "Archimedes"})
-    sync(c)
-    rename_on_site(site)
-    st = scan(c)
-    assert any("renamed" in l["msg"] for l in c.get("/api/status", params={"log_since": 0}).json()["log"])
-    k = kids(c, "Acorn")
-    assert OLD_SET not in k and k[NEW_SET]["state"] == "on" and k[NEW_SET]["disk_path"] == "Acorn/Archimedes"
-    n = len(site.file_requests())
-    sync(c)                                    # same files, same folder on disk: nothing to fetch
-    assert len(site.file_requests()) == n
-    assert on_disk(c.data) == {"Acorn/Archimedes/Zarch.7z"}
-    assert c.get("/api/cleanup").json()["files"] == []
-    assert st["busy"] is False
-
-
-def test_a_sync_finds_a_renamed_ticked_folder_by_itself(site_factory, app_factory):
-    """No scan in between: the sync can't read the old folder, re-reads its parent, finds the
-    renamed folder and carries on; its Saved as place follows the folder too."""
-    from conftest import kids, on_disk, scan, select, sync
-    site = site_factory("dated")
-    c = app_factory(site)
-    scan(c)
-    select(c, f"Acorn/{OLD_SET}")
-    c.post("/api/folder-place", json={"path": f"Acorn/{OLD_SET}", "place": "/Acorn/Archimedes"})
-    sync(c)
-    rename_on_site(site)
-    site.files[f"Acorn/{NEW_SET}"].append("Lander.7z")         # the new set has one more game
-    n = len(site.file_requests())
-    sync(c)
-    assert len(site.file_requests()) == n + 1                  # only the new game
-    assert on_disk(c.data) == {"Acorn/Archimedes/Zarch.7z", "Acorn/Archimedes/Lander.7z"}
-    assert kids(c, "Acorn")[NEW_SET]["state"] == "on"
-    assert kids(c, "Acorn")[NEW_SET]["place"] == "Archimedes"       # /Acorn/Archimedes = a rename
-
-
-def test_follow_renames_only_moves_ticks_to_a_folder_with_the_same_name(tmp_path):
-    from lolroms_sync.catalog import Catalog
-    cat = Catalog(str(tmp_path / "catalog.db"))
-    cat.add_dirs({"Acorn", "Acorn/Archimedes (20261001-120000)", "Acorn/Atom (20261001-120000)"}, 1)
-    cat.db.executemany("INSERT INTO selection VALUES (?,?)", [
-        ("Acorn/Archimedes (20231029-220453)", 1), ("Acorn/Archimedes (20231029-220453)/.", 1),
-        ("Acorn/Risc PC (20231029-220453)", 1), ("Acorn/Gone", 1)])
-    renames = cat.follow_renames()
-    assert renames == {"Acorn/Archimedes (20231029-220453)": "Acorn/Archimedes (20261001-120000)"}
-    assert cat.rules() == {"Acorn/Archimedes (20261001-120000)": True, "Acorn/Archimedes (20261001-120000)/.": True,
-                           "Acorn/Risc PC (20231029-220453)": True, "Acorn/Gone": True}
-
-
-def test_saved_as_names_a_folder_on_disk(site_factory, app_factory):
-    """A plain name renames the folder where it is; the name follows the folder when the site moves
-    it to a newer set date; empty = the site's name again."""
-    from conftest import kids, on_disk, scan, select, sync
-    site = site_factory("dated")
-    c = app_factory(site)
-    scan(c)
-    select(c, f"Acorn/{OLD_SET}")
-    node = kids(c, "Acorn")[OLD_SET]
-    assert (node["place"], node["custom"], node["disk_path"]) == (OLD_SET, False, f"Acorn/{OLD_SET}")
-    assert c.post("/api/folder-place", json={"path": f"Acorn/{OLD_SET}", "place": " Archimedes "}).status_code == 200
-    node = kids(c, "Acorn")[OLD_SET]
+    select(c, "Atari/2600")
+    node = kids(c, "Atari")["2600"]
+    assert (node["place"], node["custom"], node["disk_path"]) == ("2600", False, "Atari/2600")
+    assert c.post("/api/folder-place", json={"path": "Atari/2600", "place": " VCS "}).status_code == 200
+    node = kids(c, "Atari")["2600"]
     assert (node["place"], node["custom"], node["disk_path"], node["moved"]) == \
-        ("Archimedes", True, "Acorn/Archimedes", False)
+        ("VCS", True, "Atari/VCS", False)
     sync(c)
-    assert on_disk(c.data) == {"Acorn/Archimedes/Zarch.7z"}
-    rename_on_site(site)
+    assert on_disk(c.data) == {"Atari/VCS/Adventure (USA).7z", "Atari/VCS/Pitfall! (USA).7z",
+                               "Atari/VCS/Combat_ Tank _Plus_.7z"}
     n = len(site.file_requests())
-    sync(c)                                                    # the name went along: nothing to fetch
+    sync(c)                                                    # nothing new to fetch
     assert len(site.file_requests()) == n
-    assert kids(c, "Acorn")[NEW_SET]["disk_path"] == "Acorn/Archimedes"
-    assert c.post("/api/folder-place", json={"path": f"Acorn/{NEW_SET}", "place": ""}).status_code == 200
-    assert kids(c, "Acorn")[NEW_SET]["disk_path"] == f"Acorn/{NEW_SET}"
-
-
-def test_follow_renames_knows_both_set_date_forms(tmp_path):
-    """lolroms writes set dates as (20231029-220453) and as (2026-10-14 05-51-53); a folder can
-    move from one form to the other, and the newest date wins whatever its form."""
-    from lolroms_sync.catalog import Catalog, set_stem
-    assert set_stem("PC Engine CD & TurboGrafx CD (2026-10-14 05-51-53)") == "pc engine cd & turbografx cd"
-    cat = Catalog(str(tmp_path / "catalog.db"))
-    cat.add_dirs({"NEC", "NEC/PC Engine CD (2026-10-14 05-51-53)", "NEC/PC Engine CD (20251001-000000)"}, 1)
-    cat.db.execute("INSERT INTO selection VALUES ('NEC/PC Engine CD (20240101-000000)', 1)")
-    assert cat.follow_renames() == {"NEC/PC Engine CD (20240101-000000)": "NEC/PC Engine CD (2026-10-14 05-51-53)"}
+    assert c.post("/api/folder-place", json={"path": "Atari/2600", "place": ""}).status_code == 200
+    assert kids(c, "Atari")["2600"]["disk_path"] == "Atari/2600"
 
 
 def test_saved_as_takes_full_paths(site, app_factory):
@@ -651,74 +452,6 @@ def test_saved_as_takes_full_paths(site, app_factory):
     assert (k["2600"]["disk_path"], k["5200"]["disk_path"], k["Lynx"]["disk_path"]) == \
         ("Atari/VCS", "Atari 5200", "Atari/Lynx")
     assert place("Atari/Lynx", "/Atari/Lynx") == "" and kids(c, "Atari")["Lynx"]["custom"] is False
-
-
-WATARA_OLD = "Watara - Supervision (20250625-093232)"
-DATED = {f"Acorn/{OLD_SET}": "Acorn/Archimedes", WATARA_OLD: "Watara - Supervision"}
-ATARI_2600 = {"Atari/2600/Adventure (USA).7z", "Atari/2600/Pitfall! (USA).7z", "Atari/2600/Combat_ Tank _Plus_.7z"}
-
-
-def _drop_dates_setup(site_factory, app_factory, saved_as=None):
-    from conftest import on_disk, scan, select, sync
-    site = site_factory("dated,fallback")
-    c = app_factory(site)
-    scan(c)
-    for path in (*DATED, "Atari/2600"):
-        select(c, path)
-    for path, place in (saved_as or {}).items():
-        assert c.post("/api/folder-place", json={"path": path, "place": place}).status_code == 200
-    sync(c)
-    before = on_disk(c.data)
-    for old, new in DATED.items():                    # October 2026: lolroms drops the set dates
-        site.rename_dir(old, new)
-    return site, c, before
-
-
-def test_site_dropping_set_dates_moves_files_instead_of_downloading_again(site_factory, app_factory):
-    """No scan in between, unknown folders answer with another folder's listing (like the real
-    site): the sync notices the renames, moves the ticks, moves the files on disk to the new folder
-    names, downloads nothing again, and forgets nothing about the other ticked folders."""
-    from conftest import kids, on_disk, sync
-    site, c, before = _drop_dates_setup(site_factory, app_factory)
-    assert before == {f"Acorn/{OLD_SET}/Zarch.7z", f"{WATARA_OLD}/Alien.7z"} | ATARI_2600
-    n = len(site.file_requests())
-    sync(c)
-    assert len(site.file_requests()) == n                                 # nothing downloaded again
-    assert on_disk(c.data) == {"Acorn/Archimedes/Zarch.7z", "Watara - Supervision/Alien.7z"} | ATARI_2600
-    assert not (c.data / "Acorn" / OLD_SET).exists() and not (c.data / WATARA_OLD).exists()
-    assert kids(c, "Acorn")["Archimedes"]["state"] == "on" and OLD_SET not in kids(c, "Acorn")
-    top = kids(c)
-    assert top["Watara - Supervision"]["state"] == "on" and WATARA_OLD not in top
-    assert kids(c, "Atari")["2600"]["files"] == 3                         # siblings stay in the catalog
-    assert c.get("/api/cleanup").json()["files"] == []
-    log = " ".join(l["msg"] for l in c.get("/api/status", params={"log_since": 0}).json()["log"])
-    assert "isn't on the site any more" in log and "Moved 1 file from" in log
-
-
-def test_site_dropping_set_dates_found_by_a_full_scan(site_factory, app_factory):
-    from conftest import kids, on_disk, scan, sync
-    site, c, _ = _drop_dates_setup(site_factory, app_factory)
-    scan(c)
-    assert kids(c, "Acorn")["Archimedes"]["state"] == "on"
-    n = len(site.file_requests())
-    sync(c)
-    assert len(site.file_requests()) == n
-    assert on_disk(c.data) == {"Acorn/Archimedes/Zarch.7z", "Watara - Supervision/Alien.7z"} | ATARI_2600
-
-
-def test_minus_date_names_become_plain_when_the_site_drops_the_date(site_factory, app_factory):
-    """A folder saved without its date (−date) keeps its place; the Saved as setting, now equal to
-    the folder's own name, is dropped."""
-    from conftest import kids, on_disk, sync
-    site, c, before = _drop_dates_setup(site_factory, app_factory, {f"Acorn/{OLD_SET}": "Archimedes"})
-    assert "Acorn/Archimedes/Zarch.7z" in before
-    n = len(site.file_requests())
-    sync(c)
-    assert len(site.file_requests()) == n
-    node = kids(c, "Acorn")["Archimedes"]
-    assert (node["custom"], node["disk_path"]) == (False, "Acorn/Archimedes")
-    assert c.get("/api/settings").json()["settings"]["folder_places"] == {}
-    assert "Acorn/Archimedes/Zarch.7z" in on_disk(c.data)
 
 
 def test_a_page_showing_another_folder_counts_as_missing():

@@ -4,7 +4,7 @@ Since December 2026 lolroms answers automated listing requests with Cloudflare's
 been blocked" page (403) and its robots.txt says `Disallow: /`. The site publishes its own bulk
 downloader at /bulk_download.py, and requests that identify themselves like that script (its
 User-Agent plus its `X-LoLRoms-Token` header) are let through. That is the site's sanctioned way to
-download whole folders, so Rom Sync uses it on lolroms.com - and only there.
+download whole folders, so Rom Sync uses it for every request.
 
 The token is public (it's written in the script) but the owner can change it. When the site
 refuses Rom Sync, `refresh_identity()` reads the current script and picks up the new values.
@@ -24,17 +24,11 @@ OFFICIAL_AGENT = "LoLROMs Downloader/1.0"
 OFFICIAL_TOKEN = "TransparentBanana"
 TOKEN_HEADER = "X-LoLRoms-Token"
 SCRIPT_PATH = "/bulk_download.py"
-SITE_HOSTS = ("lolroms.com",)
 
 _AGENT_RE = re.compile(r"""["']User-Agent["']\s*:\s*["']([^"'\r\n]{1,200})["']""", re.I)
 _TOKEN_RE = re.compile(r"""["']X-LoLRoms-Token["']\s*:\s*["']([^"'\r\n]{1,200})["']""", re.I)
 _BLOCK_MARKS = ("sorry, you have been blocked", "attention required! | cloudflare",
                 "cf-error-details", "just a moment...")
-
-
-def is_lolroms(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
-    return any(host == h or host.endswith("." + h) for h in SITE_HOSTS)
 
 
 def identity(settings: dict) -> tuple[str, str]:
@@ -44,10 +38,8 @@ def identity(settings: dict) -> tuple[str, str]:
     return agent, token
 
 
-def headers_for(base_url: str, settings: dict, own_agent: str) -> dict:
-    """Request headers: the official downloader's identity on lolroms, Rom Sync's own elsewhere."""
-    if not is_lolroms(base_url):
-        return {"User-Agent": own_agent}
+def headers(settings: dict) -> dict:
+    """Request headers: the site's own downloader identity."""
     agent, token = identity(settings)
     return {"User-Agent": agent, TOKEN_HEADER: token}
 
